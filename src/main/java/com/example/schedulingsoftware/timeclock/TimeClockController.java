@@ -53,4 +53,24 @@ public class TimeClockController {
     public void delete(@PathVariable Long id) {
         service.delete(id);
     }
+
+    /** Someone scheduled isn't coming in (sick, emergency, no show), optionally with who covers at their store. */
+    @PostMapping("/day/out")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void markOut(@Valid @RequestBody TimeClockDtos.MarkOutRequest request) {
+        service.markOut(request);
+    }
+
+    /** Puts someone to work at a store that day (covering, moved, or back on). */
+    @PostMapping("/day/place")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void place(@Valid @RequestBody TimeClockDtos.PlaceRequest request) {
+        service.place(request);
+    }
+
+    /** Sends the day's changes to the people whose days changed. */
+    @PostMapping("/day/publish")
+    public TimeClockDtos.PublishResult publish(@Valid @RequestBody TimeClockDtos.PublishRequest request) {
+        return service.publishChanges(request);
+    }
 }

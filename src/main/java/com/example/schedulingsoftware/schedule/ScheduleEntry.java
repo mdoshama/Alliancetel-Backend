@@ -73,6 +73,13 @@ public class ScheduleEntry {
     @Column(length = 120)
     private String publishedLabel;
 
+    /**
+     * Why the day was changed on the day itself from the Time Clock, e.g. "Sick" on a work day that became a day off,
+     * or "Covering for Ana Lopez" on the person who came in instead. Null for ordinary days.
+     */
+    @Column(length = 120)
+    private String dayNote;
+
     /** "Schedule by System": what the system had for this day when it built the week (e.g. "Oceanside 10am–8pm", "Off"). */
     @Column(length = 120)
     private String systemLabel;

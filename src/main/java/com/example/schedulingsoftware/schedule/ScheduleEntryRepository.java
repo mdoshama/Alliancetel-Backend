@@ -29,4 +29,11 @@ public interface ScheduleEntryRepository extends JpaRepository<ScheduleEntry, Lo
             + "and e.schedule.status = com.example.schedulingsoftware.schedule.ScheduleStatus.PUBLISHED")
     List<ScheduleEntry> findPublishedShifts(@Param("areaId") Long areaId, @Param("from") LocalDate from,
             @Param("to") LocalDate to);
+
+    /** Everyone's day (work or off) on published schedules for one date; all areas when {@code areaId} is null. */
+    @Query("select e from ScheduleEntry e join fetch e.employee join fetch e.schedule s left join fetch e.store "
+            + "where e.workDate = :date and (:areaId is null or s.area.id = :areaId) "
+            + "and s.kind = com.example.schedulingsoftware.schedule.ScheduleKind.MAIN "
+            + "and s.status = com.example.schedulingsoftware.schedule.ScheduleStatus.PUBLISHED")
+    List<ScheduleEntry> findPublishedOn(@Param("areaId") Long areaId, @Param("date") LocalDate date);
 }

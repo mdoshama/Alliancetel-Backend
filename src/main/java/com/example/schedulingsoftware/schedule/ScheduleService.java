@@ -318,6 +318,7 @@ public class ScheduleService {
             throw new BusinessRuleException("Only a draft you build by hand can have empty days.");
         }
         entry.setType(type);
+        entry.setDayNote(null);
         if (type == DayType.UNSET) {
             entry.setStore(null);
             entry.setManuallyEdited(false);
@@ -414,6 +415,11 @@ public class ScheduleService {
      * @param newDayOff the day the manager gave them off instead, if any
      */
     private void takeBack(DayOffRequest r, ScheduleEntry entry, LocalDate newDayOff) {
+        takeBack(r, entry, newDayOff, true);
+    }
+
+    /** @param tell send them the "your day off was changed" message now (false: they hear when changes go out) */
+    private void takeBack(DayOffRequest r, ScheduleEntry entry, LocalDate newDayOff, boolean tell) {
         boolean known = !r.isReserved() || r.isRegular() || entry.getPublishedLabel() != null;
         if (!known) {
             removeForSchedule(r, entry);
@@ -429,7 +435,21 @@ public class ScheduleService {
         r.setDecisionChangedAt(now);
         r.setDecisionChangeReason(TAKEN_BACK + (newDayOff == null ? "." : ": off " + dayName(newDayOff) + " instead."));
         dayOffRepository.flush();
-        notifier.dayOffTakenBack(r, newDayOff);
+        if (tell) {
+            notifier.dayOffTakenBack(r, newDayOff);
+        }
+    }
+
+    /**
+     * Time Clock: someone comes in on a day they had off (to cover for a colleague who is out). Their approved day
+     * off that day is taken back, so their days off and the schedule agree. They hear about it with the rest of the
+     * day's changes when those are sent, not separately.
+     */
+    @Transactional
+    public void comeInOnDayOff(ScheduleEntry entry) {
+        dayOffRepository.findByEmployeeIdAndOffDate(entry.getEmployee().getId(), entry.getWorkDate())
+                .filter(r -> r.getStatus() == DayOffStatus.APPROVED)
+                .ifPresent(r -> takeBack(r, entry, null, false));
     }
 
     /**
@@ -446,7 +466,7 @@ public class ScheduleService {
                 continue;
             }
             for (ScheduleEntry e : s.getEntries()) {
-                if (e.getType() == DayType.OFF && !e.getWorkDate().isBefore(today)
+                if (e.getType() == DayType.OFF && !e.getWorkDate().isBefore(today) && e.getDayNote() == null
                         && !dayOffRepository.existsByEmployeeIdAndOffDate(e.getEmployee().getId(), e.getWorkDate())
                         && giveOnSchedule(s, e, null, null)) {
                     n++;
