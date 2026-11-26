@@ -120,4 +120,18 @@ class TimeClockDayChangesTest {
         assertThrows(AccessDeniedException.class, () -> timeClock.markOut(
                 new TimeClockDtos.MarkOutRequest(ben, today, OutReason.NO_SHOW, null, null)));
     }
+
+    @Test
+    void allAreasLeavesOutAreasThatAreOff() {
+        TestUsers.signInAs(backOffice, Role.BACK_OFFICE, null);
+        assertTrue(timeClock.day(null, today).rows().stream().anyMatch(r -> r.employeeId().equals(ana)));
+
+        TestUsers.signInAsAdmin();
+        areaService.update(area, new AreaRequest("Cover Area", null, false));
+        TestUsers.signInAs(backOffice, Role.BACK_OFFICE, null);
+        var day = timeClock.day(null, today);
+        assertTrue(day.rows().stream().noneMatch(r -> r.employeeId().equals(ana)), "an area that's off is hidden");
+        assertTrue(day.others().stream().noneMatch(r -> r.employeeId().equals(ana)));
+        assertTrue(day.stores().stream().noneMatch(s -> s.id().equals(storeA)));
+    }
 }

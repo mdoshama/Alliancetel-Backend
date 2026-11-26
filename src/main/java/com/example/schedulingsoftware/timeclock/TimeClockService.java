@@ -102,6 +102,10 @@ public class TimeClockService {
         // Everyone's day on the published schedules (work or off), to know who works where and what changed.
         Map<Long, ScheduleEntry> dayOf = new HashMap<>();
         for (ScheduleEntry s : shifts.findPublishedOn(areaId, date)) {
+            // "All areas" leaves out areas that are turned off (not ready for scheduling yet).
+            if (areaId == null && !s.getSchedule().getArea().isActive()) {
+                continue;
+            }
             dayOf.putIfAbsent(s.getEmployee().getId(), s);
         }
 
@@ -129,7 +133,8 @@ public class TimeClockService {
 
         List<Row> others = new ArrayList<>();
         List<Employee> staff = areaId == null
-                ? employees.findAll().stream().filter(Employee::isActive).filter(Employee::worksShifts).toList()
+                ? employees.findAll().stream().filter(Employee::isActive).filter(Employee::worksShifts)
+                        .filter(e -> e.getArea() != null && e.getArea().isActive()).toList()
                 : employees.findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, STAFF).stream()
                         .filter(Employee::worksShifts).toList();
         for (Employee e : staff) {
@@ -173,6 +178,7 @@ public class TimeClockService {
             }
         });
         return list.stream().filter(Store::isActive)
+                .filter(st -> areaId != null || st.getArea() == null || st.getArea().isActive())
                 .sorted(Comparator.comparing(Store::getName))
                 .map(st -> {
                     StoreDayHours h = st.hoursOn(date);
