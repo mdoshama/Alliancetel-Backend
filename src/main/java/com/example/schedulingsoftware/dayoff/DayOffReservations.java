@@ -150,7 +150,7 @@ public class DayOffReservations {
         if (!enabled || made(areaId, weekStart)) {
             return 0;
         }
-        return fill(areaId, weekStart);
+        return fill(areaId, weekStart, pickBeforeGenerate);
     }
 
     /**
@@ -162,10 +162,22 @@ public class DayOffReservations {
     @Transactional
     public int fillBeforeGenerating(Long areaId, LocalDate anyDayInWeek) {
         LocalDate week = DayOffService.weekStart(anyDayInWeek);
-        return published(areaId, week) ? 0 : fill(areaId, week);
+        return published(areaId, week) ? 0 : fill(areaId, week, true);
     }
 
-    private int fill(Long areaId, LocalDate weekStart) {
+    /**
+     * Whether the system already picks days off for people who haven't asked while requests are still coming in.
+     * Off by default: it waits until the week is generated, when every request is in, and only then gives a day to
+     * anyone left without one. Regular days off are kept on record either way.
+     */
+    @Value("${alliancetel.scheduling.pick-days-before-generate:false}")
+    private boolean pickBeforeGenerate;
+
+    /**
+     * @param pickDays also pick days for people without a request (at generation); otherwise only regular days are
+     *                 kept up to date and days the system picked earlier in that week are taken out again
+     */
+    private int fill(Long areaId, LocalDate weekStart, boolean pickDays) {
         LocalDate today = portal.today();
         // Someone who asked for a day has no other day held for them.
         int released = releaseHeldForAskers(areaId, weekStart);
@@ -173,8 +185,38 @@ public class DayOffReservations {
             log.info("Released {} held day(s) of people who asked for their own (area {}, week of {})", released,
                     areaId, weekStart);
         }
+        // A regular day that was taken away from someone doesn't stay behind in this week (also when it had already
+        // been given, e.g. by a schedule that was generated and then deleted).
+        for (Employee e : weekRequests.staffOf(areaId)) {
+            dropRemovedRegularDays(e, DayOffService.weekStart(weekStart));
+        }
         // Regular days off first, whatever the staffing: managers decide on them (they're never approved here).
         int n = reserveRegularDays(areaId, weekStart, today);
+        if (!pickDays) {
+            // Requests are still coming in: the system picks nothing yet. Days it picked earlier (still waiting,
+            // not next to an emergency) go, so everyone is free to ask for the day they want.
+            LocalDate monday = DayOffService.weekStart(weekStart);
+            int removed = 0;
+            for (Employee e : weekRequests.staffOf(areaId)) {
+                List<DayOffRequest> picked = repository
+                        .findByEmployeeIdAndReservedTrueAndOffDateBetweenOrderByOffDateDesc(e.getId(), monday,
+                                monday.plusDays(6))
+                        .stream()
+                        .filter(r -> !r.isRegular() && !r.isHeldForEmergency()
+                                && r.getStatus() == DayOffStatus.PENDING)
+                        .toList();
+                if (!picked.isEmpty()) {
+                    repository.deleteAll(picked);
+                    removed += picked.size();
+                }
+            }
+            if (removed > 0) {
+                repository.flush();
+                log.info("Removed {} day(s) the system had picked before generating (area {}, week of {})", removed,
+                        areaId, weekStart);
+            }
+            return n;
+        }
         // Days the system picked on a day the stores turned out short (someone else got that day too, a store's
         // minimum went up, …) are given back, so those people work there and get a better day below.
         List<DayOffRequest> misplaced = weekRequests.misplacedReserved(areaId, weekStart);
@@ -318,6 +360,9 @@ public class DayOffReservations {
         Long areaId = e.getArea().getId();
         for (LocalDate week : portal.reservableWeeks()) {
             if (made(areaId, week)) {
+                // The schedule is made, so nothing new is planned there; but a regular day that was taken away
+                // must not stay behind (it would keep blocking that day for a colleague at the same store).
+                dropRemovedRegularDays(e, week);
                 continue;
             }
             List<DayOffRequest> held = repository
@@ -328,6 +373,32 @@ public class DayOffReservations {
                 repository.flush();
             }
             reserveWeek(areaId, week);
+        }
+    }
+
+    /**
+     * In a week whose schedule is made: removes the days still on record as their regular day off although that
+     * weekday is no longer one of their regular days. They work those days again (the schedule is updated when the
+     * day was already given), and the day is free for a colleague at the same store.
+     */
+    private void dropRemovedRegularDays(Employee e, LocalDate week) {
+        List<DayOffRequest> gone = repository
+                .findByEmployeeIdAndReservedTrueAndOffDateBetweenOrderByOffDateDesc(e.getId(), week, week.plusDays(6))
+                .stream()
+                .filter(r -> r.isRegular() && !r.isHeldForEmergency() && r.getStatus() != DayOffStatus.REJECTED
+                        && !e.getRegularDaysOff().contains(r.getOffDate().getDayOfWeek()))
+                .toList();
+        for (DayOffRequest r : gone) {
+            boolean approved = r.getStatus() == DayOffStatus.APPROVED;
+            LocalDate date = r.getOffDate();
+            // The employee as loaded in this transaction (the one passed in comes from outside it, so its store
+            // can't be read here).
+            Employee person = r.getEmployee();
+            repository.delete(r);
+            repository.flush();
+            if (approved) {
+                scheduleService.revokeApprovedDayOff(person, date, true);
+            }
         }
     }
 

@@ -75,6 +75,9 @@ alliancetel:
     # When a week opens for requests, everyone gets their usual days off reserved (1 for 6-day, 2 for 5-day staff);
     # asking for another day swaps automatically when the stores can cover it.
     reserve-days-off: ${RESERVE_DAYS_OFF:true}
+    # Whether the system already picks days off for people who haven't asked while requests are still open. Off:
+    # it waits until the week is generated (every request is in) and only then gives a day to anyone without one.
+    pick-days-before-generate: ${PICK_DAYS_BEFORE_GENERATE:false}
     # The company's time zone, for "today" and the Friday deadline.
     zone: ${SCHEDULING_ZONE:America/Los_Angeles}
   # Birthday reminder emails to admins (everyone) and managers (their area), from each employee's birth date.

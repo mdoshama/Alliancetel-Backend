@@ -20,6 +20,8 @@ alliancetel:
     one-emergency-per-month: false
     require-requests-before-generate: false
     reserve-days-off: false
+    # The existing tests cover the earlier way (days picked while requests are open).
+    pick-days-before-generate: true
   demo-data:
     enabled: false
   # The WhatsApp sender is called directly in tests.

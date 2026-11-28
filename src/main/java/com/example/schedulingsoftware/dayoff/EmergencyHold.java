@@ -58,6 +58,70 @@ public class EmergencyHold {
     }
 
     /**
+     * Someone who asked for their own day off doesn't also keep a day the system picked for them: while their week
+     * waits with an emergency, days the system holds for them beyond their usual number (1 for a 6-day worker, 2
+     * for a 5-day worker) are removed, so the manager only sees the days the person asked for. Days the system
+     * picked go first, then regular days; only days still waiting (none that were already given).
+     *
+     * @return how many days were removed
+     */
+    @Transactional
+    public int dropSystemDaysOfAskers(Long employeeId, LocalDate anyDayInWeek) {
+        LocalDate week = DayOffService.weekStart(anyDayInWeek);
+        java.util.List<DayOffRequest> all = repository.findByEmployeeIdAndOffDateBetween(employeeId, week,
+                week.plusDays(6));
+        long asked = all.stream()
+                .filter(r -> !r.isEmergency() && !r.isReserved() && r.getStatus() != DayOffStatus.REJECTED)
+                .count();
+        if (asked == 0) {
+            return 0;
+        }
+        java.util.List<DayOffRequest> held = all.stream()
+                .filter(r -> !r.isEmergency() && r.isReserved() && r.getStatus() != DayOffStatus.REJECTED)
+                .toList();
+        int usual = Math.max(0, 7 - all.get(0).getEmployee().getWorkDaysPerWeek());
+        long extra = asked + held.size() - usual;
+        int n = 0;
+        for (DayOffRequest r : held.stream()
+                .filter(x -> x.getStatus() == DayOffStatus.PENDING)
+                .sorted(java.util.Comparator.comparing(DayOffRequest::isRegular))
+                .toList()) {
+            if (extra <= 0) {
+                break;
+            }
+            repository.delete(r);
+            extra--;
+            n++;
+        }
+        repository.flush();
+        return n;
+    }
+
+    /**
+     * A new emergency was just sent for that week: every other day off they have there waits for a manager or admin
+     * too, whoever gave it (the system, or a person earlier), so all their days that week are decided together.
+     * Only called when the emergency is created, never again later: a day decided after that stays decided.
+     *
+     * @return how many days were put on hold
+     */
+    @Transactional
+    public int holdWholeWeek(Long employeeId, LocalDate anyDayInWeek) {
+        LocalDate week = DayOffService.weekStart(anyDayInWeek);
+        int n = 0;
+        for (DayOffRequest r : repository.findByEmployeeIdAndOffDateBetween(employeeId, week, week.plusDays(6))) {
+            if (r.isEmergency() || r.getStatus() == DayOffStatus.REJECTED
+                    || (r.isHeldForEmergency() && r.getStatus() == DayOffStatus.PENDING)) {
+                continue;
+            }
+            hold(r);
+            n++;
+        }
+        repository.flush();
+        dropSystemDaysOfAskers(employeeId, week);
+        return n;
+    }
+
+    /**
      * Their week with an emergency waiting: every day off the system gave by itself (or holds for them) waits for a
      * manager too. Days a manager or admin decided stay as they are.
      *
@@ -80,6 +144,7 @@ public class EmergencyHold {
             }
         }
         repository.flush();
+        dropSystemDaysOfAskers(employeeId, week);
         return n;
     }
 }

@@ -254,6 +254,8 @@ public class DayOffService {
         // entering a request for someone else, or an admin, can make exceptions.
         boolean selfService = !user.isAdmin() && employee.getId().equals(user.id());
         boolean override = Boolean.TRUE.equals(request.override());
+        // Entered by a manager or admin as a normal day in a week whose schedule is made (not "give it now").
+        boolean madeWeekEntry = false;
         if (override && (user.isEmployee() || employee.getId().equals(user.id()))) {
             throw new AccessDeniedException("Only a manager or admin can give someone else a day off directly.");
         }
@@ -294,6 +296,7 @@ public class DayOffService {
             }
             // A manager or admin entering it for someone: that's their decision, given straight away.
             override = true;
+            madeWeekEntry = true;
         }
         if (selfService && emergency) {
             checkEmergencyOnlyWhenFull(employee, dates);
@@ -372,16 +375,29 @@ public class DayOffService {
         if (override) {
             // A manager or admin decided: approved now (their reserved day that week is given back).
             String note = "Given by " + user.fullName() + ".";
-            saved.forEach(r -> created.add(approve(r.getId(), note)));
+            for (DayOffRequest r : saved) {
+                if (madeWeekEntry && emergencyHold.emergencyWaiting(employee.getId(), r.getOffDate())) {
+                    // An emergency is waiting that week: no day is given without a decision. This one waits next
+                    // to the emergency, so the manager or admin approves or rejects every day.
+                    emergencyHold.hold(r);
+                    repository.flush();
+                    emergencyHold.dropSystemDaysOfAskers(employee.getId(), r.getOffDate());
+                    created.add(DayOffResponse.from(r));
+                } else {
+                    created.add(approve(r.getId(), note));
+                }
+            }
+            repository.flush();
             return created;
         }
         if (emergency) {
             // Emergencies are the only requests a manager or admin decides on (they can break the coverage rules).
             saved.forEach(r -> created.add(DayOffResponse.from(r)));
-            // Their week is on hold: the days off the system gave them (or holds for them) that week wait for a
-            // manager too, next to the emergency, so each day is approved or rejected by a person.
+            // Their week is on hold: every other day off they have that week (given by the system, held for them, or
+            // given by a person earlier) waits for a manager too, next to the emergency, so each day is approved or
+            // rejected by a person.
             new TreeSet<>(saved.stream().map(r -> weekStart(r.getOffDate())).toList())
-                    .forEach(monday -> emergencyHold.holdWeek(employee.getId(), monday));
+                    .forEach(monday -> emergencyHold.holdWholeWeek(employee.getId(), monday));
             return created;
         }
         // Everything else passed the checks above (store covered, one person per store, primaries and floaters
@@ -728,10 +744,35 @@ public class DayOffService {
             if (scheduleService.weekMade(areaOf(employee), date)) {
                 continue;
             }
+            // They already have their usual days off that week (their regular day, or one given by the system) and
+            // need this one too: more than 1 day for a 6-day worker, or 2 for a 5-day worker, is an emergency.
+            if (hasUsualDaysOff(employee, weekStart(date), date)) {
+                continue;
+            }
             if (openForNormalRequest(employee, date)) {
                 throw new BusinessRuleException(dayName(date) + " is still open: ask for it normally.");
             }
         }
+    }
+
+    /**
+     * Whether, apart from the given day, they already have as many days off that week as a normal request can get:
+     * days they asked for, days held for them, and their regular weekday even before the system has put it in.
+     */
+    private boolean hasUsualDaysOff(Employee employee, LocalDate monday, LocalDate except) {
+        List<DayOffRequest> week = repository.findByEmployeeIdAndOffDateBetween(employee.getId(), monday,
+                monday.plusDays(6));
+        long have = week.stream()
+                .filter(r -> !r.isEmergency() && OPEN_STATUSES.contains(r.getStatus())
+                        && !r.getOffDate().equals(except))
+                .count();
+        for (DayOfWeek regular : employee.getRegularDaysOff()) {
+            LocalDate day = monday.plusDays(regular.getValue() - 1L);
+            if (!day.equals(except) && week.stream().noneMatch(r -> r.getOffDate().equals(day))) {
+                have++;
+            }
+        }
+        return have >= normalDaysOffPerWeek(employee);
     }
 
     /**
@@ -1083,6 +1124,8 @@ public class DayOffService {
             // An emergency is waiting that week: nothing is given by the system, a manager decides this day too.
             emergencyHold.hold(r);
             repository.flush();
+            // They asked for this day themselves: the day the system picked for them that week goes.
+            emergencyHold.dropSystemDaysOfAskers(r.getEmployee().getId(), r.getOffDate());
             return DayOffResponse.from(r);
         }
         r.setStatus(DayOffStatus.APPROVED);
