@@ -50,7 +50,21 @@ public final class EmployeeDtos {
              */
             Boolean smsOptIn,
             /** In training (employees only): shown as "Trainee". Null keeps the current setting (new: false). */
-            Boolean trainee) {
+            Boolean trainee,
+            /**
+             * Their sub area inside the area (big areas only). 0 = none (a floater across the area); null keeps the
+             * current one.
+             */
+            Long subAreaId) {
+
+        public EmployeeRequest(String employeeCode, String firstName, String lastName, String email, String phone,
+                Role role, Long areaId, Long homeStoreId, Integer workDaysPerWeek, Boolean active, Boolean primaryAtStore,
+                Boolean whatsappOptIn, Boolean emailOptIn, java.time.LocalDate birthDate,
+                java.util.List<Long> floatStoreIds, Boolean onSchedule, Boolean smsOptIn, Boolean trainee) {
+            this(employeeCode, firstName, lastName, email, phone, role, areaId, homeStoreId, workDaysPerWeek, active,
+                    primaryAtStore, whatsappOptIn, emailOptIn, birthDate, floatStoreIds, onSchedule, smsOptIn, trainee,
+                    null);
+        }
 
         public EmployeeRequest(String employeeCode, String firstName, String lastName, String email, String phone,
                 Role role, Long areaId, Long homeStoreId, Integer workDaysPerWeek, Boolean active, Boolean primaryAtStore,
@@ -149,7 +163,10 @@ public final class EmployeeDtos {
             boolean trainee,
             /** Market Managers: the areas they manage (besides their home area), and their names. */
             java.util.List<Long> managedAreaIds,
-            java.util.List<String> managedAreaNames) {
+            java.util.List<String> managedAreaNames,
+            /** Their sub area inside the area; null = none (a floater across the area). */
+            Long subAreaId,
+            String subAreaName) {
 
         public static EmployeeResponse from(Employee e) {
             return new EmployeeResponse(
@@ -189,7 +206,9 @@ public final class EmployeeDtos {
                             .map(com.example.schedulingsoftware.area.Area::getId).toList() : java.util.List.of(),
                     e.getRole() == Role.MARKET_MANAGER ? e.getManagedAreas().stream()
                             .map(com.example.schedulingsoftware.area.Area::getName).sorted().toList()
-                            : java.util.List.of());
+                            : java.util.List.of(),
+                    e.getSubArea() == null ? null : e.getSubArea().getId(),
+                    e.getSubArea() == null ? null : e.getSubArea().getName());
         }
     }
 

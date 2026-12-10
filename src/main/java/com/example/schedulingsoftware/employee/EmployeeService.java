@@ -41,6 +41,7 @@ public class EmployeeService {
     private final com.example.schedulingsoftware.dayoff.DayOffRequestRepository dayOffRepository;
     private final com.example.schedulingsoftware.auth.PasswordSetupService passwordSetup;
     private final com.example.schedulingsoftware.notify.ScheduleNotifier notifier;
+    private final com.example.schedulingsoftware.area.SubAreaService subAreaService;
 
     @Transactional(readOnly = true)
     public List<EmployeeResponse> search(Long requestedAreaId, Role role, Boolean active, String query) {
@@ -59,8 +60,19 @@ public class EmployeeService {
     @Transactional(readOnly = true)
     public PageResponse<EmployeeResponse> page(Long requestedAreaId, Role role, Boolean active, Long storeId,
             StoreRole storeRole, String query, Integer page, Integer size, String sort) {
+        return page(requestedAreaId, role, active, storeId, storeRole, query, page, size, sort, null);
+    }
+
+    /** Same, also by sub area ({@code subAreaId} 0 = people with none, the area's floaters). */
+    @Transactional(readOnly = true)
+    public PageResponse<EmployeeResponse> page(Long requestedAreaId, Role role, Boolean active, Long storeId,
+            StoreRole storeRole, String query, Integer page, Integer size, String sort, Long subAreaId) {
         Long areaId = accessPolicy.restrictToArea(requestedAreaId);
         Specification<Employee> spec = filter(areaId, role, active, storeId, storeRole, query);
+        if (subAreaId != null) {
+            spec = spec.and((root, cq, cb) -> subAreaId == 0L ? cb.isNull(root.get("subArea"))
+                    : cb.equal(root.get("subArea").get("id"), subAreaId));
+        }
         return PageResponse.from(employeeRepository.findAll(spec, PageResponse.request(page, size, sortBy(sort))),
                 EmployeeResponse::from);
     }
@@ -480,6 +492,14 @@ public class EmployeeService {
             employee.getManagedAreas().clear();
         }
         employee.setArea(areaId == null ? null : areaService.getArea(areaId));
+        if (areaId == null || (request.subAreaId() != null && request.subAreaId() == 0L)) {
+            employee.setSubArea(null);
+        } else if (request.subAreaId() != null) {
+            employee.setSubArea(subAreaService.requireInArea(request.subAreaId(), areaId));
+        } else if (employee.getSubArea() != null && !areaId.equals(employee.getSubArea().getArea().getId())) {
+            // Moved to another area: the old area's sub area no longer applies.
+            employee.setSubArea(null);
+        }
         employee.setHomeStore(homeStoreId == null ? null : storeService.requireAssignable(homeStoreId, areaId));
         if (request.primaryAtStore() != null) {
             employee.setPrimaryAtStore(request.primaryAtStore());

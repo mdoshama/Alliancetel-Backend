@@ -35,6 +35,17 @@ public class StoreService {
     private final ScheduleEntryRepository entryRepository;
     private final AreaService areaService;
     private final AccessPolicy accessPolicy;
+    private final com.example.schedulingsoftware.area.SubAreaService subAreaService;
+
+    /** Sets the store's sub area from a request: 0 clears it, null keeps it (dropped if the store changed area). */
+    private void applySubArea(Store store, Long subAreaId) {
+        Long areaId = store.getArea().getId();
+        if (subAreaId != null) {
+            store.setSubArea(subAreaId == 0L ? null : subAreaService.requireInArea(subAreaId, areaId));
+        } else if (store.getSubArea() != null && !areaId.equals(store.getSubArea().getArea().getId())) {
+            store.setSubArea(null);
+        }
+    }
 
     /** Admins see every store (optionally one area); managers and employees see their own area's stores. */
     @Transactional(readOnly = true)
@@ -68,6 +79,7 @@ public class StoreService {
             store.replaceHours(toHours(request.hours()));
         }
         store.setColor(request.color() != null ? normalizeColor(request.color()) : unusedColor(area.getId()));
+        applySubArea(store, request.subAreaId());
         return StoreResponse.from(storeRepository.save(store), 0);
     }
 
@@ -103,6 +115,7 @@ public class StoreService {
         if (request.color() != null) {
             store.setColor(normalizeColor(request.color()));
         }
+        applySubArea(store, request.subAreaId());
         return StoreResponse.from(store, staff);
     }
 

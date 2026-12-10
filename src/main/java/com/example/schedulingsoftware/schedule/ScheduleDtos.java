@@ -51,7 +51,13 @@ public final class ScheduleDtos {
 
     /** {@code hours} has seven entries, Monday first. */
     public record StoreRef(Long id, String name, String code, String label, int minStaffPerDay, List<DayHours> hours,
-            String color, String address) {
+            String color, String address,
+            /** The sub area the store is in (managers and admins only); null = none. */
+            Long subAreaId) {
+    }
+
+    /** A sub area of the schedule's area, for the group headings. */
+    public record SubAreaRef(Long id, String name) {
     }
 
     /** minStaffPerDay is 0 for the "no store assigned" row. */
@@ -126,7 +132,16 @@ public final class ScheduleDtos {
             /** Stores they may float to (empty = any); managers only. */
             List<Long> floatStoreIds,
             /** In training (shown as "Trainee", listed last). */
-            boolean trainee) {
+            boolean trainee,
+            /** Their sub area inside the area (managers and admins only); null = none (a floater across the area). */
+            Long subAreaId) {
+
+        public EmployeeRow(Long employeeId, String employeeCode, String employeeName, Role role, Long homeStoreId,
+                String homeStoreName, com.example.schedulingsoftware.employee.StoreRole storeRole, int expectedWorkDays,
+                int scheduledWorkDays, List<DayCell> days, List<Long> floatStoreIds, boolean trainee) {
+            this(employeeId, employeeCode, employeeName, role, homeStoreId, homeStoreName, storeRole, expectedWorkDays,
+                    scheduledWorkDays, days, floatStoreIds, trainee, null);
+        }
 
         public EmployeeRow(Long employeeId, String employeeCode, String employeeName, Role role, Long homeStoreId,
                 String homeStoreName, com.example.schedulingsoftware.employee.StoreRole storeRole, int expectedWorkDays,
@@ -219,7 +234,9 @@ public final class ScheduleDtos {
             /** The main schedule, or a draft a manager builds by hand. */
             ScheduleKind kind,
             /** Days still blank (drafts built by hand); 0 means everyone's week is decided. */
-            int blankDays) {
+            int blankDays,
+            /** The area's sub areas, A to Z (managers and admins only); empty when the area isn't split. */
+            List<SubAreaRef> subAreas) {
     }
 
     /** Start (or start over) a draft built by hand: EMPTY or DAYS_OFF. */

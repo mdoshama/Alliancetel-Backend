@@ -56,6 +56,11 @@ public class Store {
     @JoinColumn(name = "area_id", nullable = false)
     private Area area;
 
+    /** The group inside a big area this store is in (see SubArea); null = none. A label only. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sub_area_id")
+    private com.example.schedulingsoftware.area.SubArea subArea;
+
     @Column(nullable = false, length = 100)
     private String name;
 

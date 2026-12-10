@@ -23,6 +23,8 @@ public class AreaService {
     private final AreaRepository areaRepository;
     private final EmployeeRepository employeeRepository;
     private final AccessPolicy accessPolicy;
+    private final SubAreaRepository subAreaRepository;
+    private final com.example.schedulingsoftware.store.StoreRepository storeRepository;
 
     @Transactional(readOnly = true)
     public List<AreaResponse> findAll() {
@@ -31,10 +33,18 @@ public class AreaService {
         var user = accessPolicy.current();
         // Market Managers see the areas they manage.
         Long onlyArea = user.isMarketManager() ? null : accessPolicy.restrictToArea(null);
+        // How an area is split is for managers and admins; employees get no sub areas.
+        Map<Long, List<AreaDtos.SubAreaRef>> subs = new java.util.HashMap<>();
+        if (!user.isEmployee()) {
+            for (SubArea s : subAreaRepository.findAllByOrderByNameAsc()) {
+                subs.computeIfAbsent(s.getArea().getId(), k -> new java.util.ArrayList<>())
+                        .add(new AreaDtos.SubAreaRef(s.getId(), s.getName()));
+            }
+        }
         return areaRepository.findAllByOrderByNameAsc().stream()
                 .filter(a -> !user.isMarketManager() || user.manages(a.getId()))
                 .filter(a -> onlyArea == null || a.getId().equals(onlyArea))
-                .map(a -> toResponse(a, counts.getOrDefault(a.getId(), 0L)))
+                .map(a -> toResponse(a, counts.getOrDefault(a.getId(), 0L), subs.getOrDefault(a.getId(), List.of())))
                 .toList();
     }
 
@@ -80,7 +90,13 @@ public class AreaService {
             throw new BusinessRuleException(
                     "Area '" + area.getName() + "' still has employees. Move them or deactivate the area instead.");
         }
-        areaRepository.delete(area);
+        // Its sub areas go with it (they belong to this area only).
+        for (Long subId : subAreaRepository.findByAreaIdOrderByNameAsc(id).stream().map(SubArea::getId).toList()) {
+            storeRepository.clearSubArea(subId);
+            subAreaRepository.deleteById(subId);
+        }
+        subAreaRepository.flush();
+        areaRepository.deleteById(id);
     }
 
     public Area getArea(Long id) {
@@ -88,9 +104,16 @@ public class AreaService {
     }
 
     private AreaResponse toResponse(Area area, long employeeCount) {
+        List<AreaDtos.SubAreaRef> subs = area.getId() == null || accessPolicy.current().isEmployee() ? List.of()
+                : subAreaRepository.findByAreaIdOrderByNameAsc(area.getId()).stream()
+                        .map(s -> new AreaDtos.SubAreaRef(s.getId(), s.getName())).toList();
+        return toResponse(area, employeeCount, subs);
+    }
+
+    private AreaResponse toResponse(Area area, long employeeCount, List<AreaDtos.SubAreaRef> subAreas) {
         java.time.LocalDate until = area.getRequestsOpenUntil();
         boolean current = until != null && !until.isBefore(java.time.LocalDate.now());
         return new AreaResponse(area.getId(), area.getName(), area.getDescription(), area.isActive(), employeeCount,
-                current ? until : null, current ? area.getRequestsOpenedBy() : null);
+                current ? until : null, current ? area.getRequestsOpenedBy() : null, subAreas);
     }
 }

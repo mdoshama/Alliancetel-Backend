@@ -61,8 +61,9 @@ public class EmployeeController {
             @RequestParam(required = false, name = "q") String query,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
-            @RequestParam(required = false) String sort) {
-        return employeeService.page(areaId, role, active, storeId, storeRole, query, page, size, sort);
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) Long subAreaId) {
+        return employeeService.page(areaId, role, active, storeId, storeRole, query, page, size, sort, subAreaId);
     }
 
     @GetMapping("/{id}")

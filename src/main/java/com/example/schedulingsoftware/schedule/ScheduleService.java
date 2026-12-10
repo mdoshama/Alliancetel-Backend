@@ -74,6 +74,7 @@ public class ScheduleService {
     private final AccessPolicy accessPolicy;
     private final StoreService storeService;
     private final StoreRepository storeRepository;
+    private final com.example.schedulingsoftware.area.SubAreaRepository subAreaRepository;
     private final StoreAssigner storeAssigner;
     private final ScheduleNotifier notifier;
     private final WeekRequests weekRequests;
@@ -2216,7 +2217,8 @@ public class ScheduleService {
                             home == null ? null : home.getId(), home == null ? null : home.getName(),
                             hideStoreRoles ? null : e.getStoreRole(),
                             fullWeek.contains(e.getId()) ? 7 : e.getWorkDaysPerWeek(), working, cells,
-                            hideStoreRoles ? List.of() : List.copyOf(e.floatStoreIds()), e.isTrainee());
+                            hideStoreRoles ? List.of() : List.copyOf(e.floatStoreIds()), e.isTrainee(),
+                            hideStoreRoles || e.getSubArea() == null ? null : e.getSubArea().getId());
                 })
                 .sorted(rowOrder(byEmployee))
                 .toList();
@@ -2228,7 +2230,8 @@ public class ScheduleService {
         List<StoreRef> storeRefs = areaStores.stream()
                 .filter(Store::isActive)
                 .map(s -> new StoreRef(s.getId(), s.getName(), s.getCode(), s.getLabel(), s.getMinStaffPerDay(),
-                        DayHours.weekOf(s), s.getDisplayColor(), s.getAddress()))
+                        DayHours.weekOf(s), s.getDisplayColor(), s.getAddress(),
+                        hideStoreRoles || s.getSubArea() == null ? null : s.getSubArea().getId()))
                 .toList();
         List<StoreCoverage> coverage = storeCoverage(schedule, dates, areaStores);
         List<CoverageGap> gaps = new ArrayList<>();
@@ -2264,7 +2267,12 @@ public class ScheduleService {
                 rows,
                 requests,
                 schedule.getKind(),
-                (int) schedule.getEntries().stream().filter(e -> e.getType() == DayType.UNSET).count());
+                (int) schedule.getEntries().stream().filter(e -> e.getType() == DayType.UNSET).count(),
+                hideStoreRoles ? List.of()
+                        : subAreaRepository.findByAreaIdOrderByNameAsc(schedule.getArea().getId()).stream()
+                                .map(s -> new com.example.schedulingsoftware.schedule.ScheduleDtos.SubAreaRef(
+                                        s.getId(), s.getName()))
+                                .toList());
     }
 
     /** Head count per store per day, including any inactive store still on the schedule and unassigned work days. */

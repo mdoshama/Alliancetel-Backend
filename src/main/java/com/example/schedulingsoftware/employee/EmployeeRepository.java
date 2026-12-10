@@ -88,6 +88,19 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSp
                 .collect(Collectors.toMap(row -> (Long) row[0], row -> (Long) row[1]));
     }
 
+    @Query("select e.subArea.id, count(e) from Employee e where e.active = true and e.subArea is not null group by e.subArea.id")
+    List<Object[]> countActiveGroupedBySubArea();
+
+    default Map<Long, Long> countActiveBySubArea() {
+        return countActiveGroupedBySubArea().stream()
+                .collect(Collectors.toMap(row -> (Long) row[0], row -> (Long) row[1]));
+    }
+
+    /** A removed sub area: its people become floaters of the area. */
+    @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update Employee e set e.subArea = null where e.subArea.id = :subAreaId")
+    int clearSubArea(@org.springframework.data.repository.query.Param("subAreaId") Long subAreaId);
+
     @Query("select e.area.id, count(e) from Employee e where e.active = true and e.area is not null group by e.area.id")
     List<Object[]> countActiveGroupedByArea();
 

@@ -32,7 +32,15 @@ public final class StoreDtos {
             /** Hex color like "#2563EB". Null keeps the current color (new stores get an unused palette color). */
             @Pattern(regexp = "^#[0-9a-fA-F]{6}$", message = "must be a color like #2563EB") String color,
             /** Most floaters auto-fill sends here on one day (0 = no limit). Null keeps the current limit. */
-            @Min(0) @Max(50) Integer maxFloatersPerDay) {
+            @Min(0) @Max(50) Integer maxFloatersPerDay,
+            /** The sub area the store is in (big areas only). 0 = none; null keeps the current one. */
+            Long subAreaId) {
+
+        /** Without a sub area (keeps the current one). */
+        public StoreRequest(Long areaId, String name, String code, String address, Integer minStaffPerDay,
+                Boolean active, List<DayHours> hours, String color, Integer maxFloatersPerDay) {
+            this(areaId, name, code, address, minStaffPerDay, active, hours, color, maxFloatersPerDay, null);
+        }
 
         /** Without a floater limit (keeps the current one). */
         public StoreRequest(Long areaId, String name, String code, String address, Integer minStaffPerDay,
@@ -77,13 +85,18 @@ public final class StoreDtos {
             List<DayHours> hours,
             String color,
             /** Most floaters auto-fill sends here on one day; 0 = no limit. */
-            int maxFloatersPerDay) {
+            int maxFloatersPerDay,
+            /** The sub area the store is in; null = none. */
+            Long subAreaId,
+            String subAreaName) {
 
         public static StoreResponse from(Store s, long employeeCount) {
             return new StoreResponse(s.getId(), s.getArea().getId(), s.getArea().getName(), s.getName(), s.getCode(),
                     s.getLabel(), s.getAddress(), s.getMinStaffPerDay(), s.isActive(), employeeCount,
                     DayHours.weekOf(s), s.getDisplayColor(),
-                    s.getMaxFloatersPerDay());
+                    s.getMaxFloatersPerDay(),
+                    s.getSubArea() == null ? null : s.getSubArea().getId(),
+                    s.getSubArea() == null ? null : s.getSubArea().getName());
         }
     }
 

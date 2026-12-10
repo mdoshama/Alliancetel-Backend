@@ -64,6 +64,14 @@ public class Employee {
     @JoinColumn(name = "area_id")
     private Area area;
 
+    /**
+     * The group they belong to inside a big area (see SubArea); null = none: they float across the whole area. Only a
+     * label for reading the schedule: it never limits which store they can be sent to.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sub_area_id")
+    private com.example.schedulingsoftware.area.SubArea subArea;
+
     /** Where this person normally works. Weekly schedules start from it; managers can rotate them elsewhere. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "home_store_id")

@@ -24,11 +24,30 @@ public final class AreaDtos {
             long employeeCount,
             /** Employees may ask for days off up to this date (opened further ahead); null = the usual window. */
             java.time.LocalDate requestsOpenUntil,
-            String requestsOpenedBy) {
+            String requestsOpenedBy,
+            /** The area's sub areas, A to Z (managers and admins only); empty when the area isn't split. */
+            java.util.List<SubAreaRef> subAreas) {
+
+        public AreaResponse(Long id, String name, String description, boolean active, long employeeCount,
+                java.time.LocalDate requestsOpenUntil, String requestsOpenedBy) {
+            this(id, name, description, active, employeeCount, requestsOpenUntil, requestsOpenedBy,
+                    java.util.List.of());
+        }
 
         public AreaResponse(Long id, String name, String description, boolean active, long employeeCount) {
             this(id, name, description, active, employeeCount, null, null);
         }
+    }
+
+    public record SubAreaRef(Long id, String name) {
+    }
+
+    /** A sub area of an area (a group inside a big area). */
+    public record SubAreaRequest(
+            @NotBlank @Size(max = 100) @Pattern(regexp = InputRules.PLACE_NAME, message = InputRules.PLACE_NAME_MSG) String name) {
+    }
+
+    public record SubAreaResponse(Long id, Long areaId, String name, long employeeCount, long storeCount) {
     }
 
     /** Opens day-off requests for an area up to a date, or back to the usual window with {@code until = null}. */
