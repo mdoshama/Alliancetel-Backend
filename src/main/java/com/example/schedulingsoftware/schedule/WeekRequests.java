@@ -491,7 +491,7 @@ public class WeekRequests {
 
     private List<Employee> staff(Long areaId) {
         return employeeRepository.findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId,
-                SCHEDULED_ROLES).stream().filter(Employee::worksShifts).toList();
+                SCHEDULED_ROLES).stream().filter(Employee::isStoreStaff).toList();
     }
 
     private List<DayOffRequest> requests(Long areaId, LocalDate week) {

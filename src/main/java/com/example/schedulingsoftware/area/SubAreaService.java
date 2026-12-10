@@ -74,6 +74,36 @@ public class SubAreaService {
         subAreaRepository.flush();
     }
 
+    /**
+     * Puts people and stores of the area in one sub area at once (or in none: the people become floaters). Everyone
+     * and every store must belong to the area.
+     */
+    @Transactional
+    public List<SubAreaResponse> assign(Long areaId, AreaDtos.SubAreaAssignRequest request) {
+        Area area = areaRepository.findById(areaId).orElseThrow(() -> new ResourceNotFoundException("Area", areaId));
+        SubArea target = request.subAreaId() == null || request.subAreaId() == 0L ? null
+                : requireInArea(request.subAreaId(), areaId);
+        if (request.employeeIds() != null) {
+            for (var e : employeeRepository.findAllById(new java.util.LinkedHashSet<>(request.employeeIds()))) {
+                if (e.getArea() == null || !e.getArea().getId().equals(areaId)) {
+                    throw new BusinessRuleException(e.getFullName() + " is not in " + area.getName() + ".");
+                }
+                e.setSubArea(target);
+            }
+        }
+        if (request.storeIds() != null) {
+            for (var s : storeRepository.findAllById(new java.util.LinkedHashSet<>(request.storeIds()))) {
+                if (!s.getArea().getId().equals(areaId)) {
+                    throw new BusinessRuleException(s.getName() + " is not in " + area.getName() + ".");
+                }
+                s.setSubArea(target);
+            }
+        }
+        employeeRepository.flush();
+        storeRepository.flush();
+        return list(areaId);
+    }
+
     /** The sub area someone or a store is put in: it must belong to that area. */
     public SubArea requireInArea(Long id, Long areaId) {
         SubArea sub = subAreaRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Sub area", id));

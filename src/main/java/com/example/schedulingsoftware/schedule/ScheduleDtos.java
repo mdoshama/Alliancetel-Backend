@@ -101,7 +101,15 @@ public final class ScheduleDtos {
              */
             String offSource,
             /** "Schedule by System": what the system had here, when a manager or admin changed it; null otherwise. */
-            String systemLabel) {
+            String systemLabel,
+            /** Operations people: the store they are visiting on this work day (name and color too); null otherwise. */
+            Long visitStoreId,
+            String visitStoreName,
+            String visitStoreColor) {
+    }
+
+    /** Operations people: the store they visit on a work day; null clears it. */
+    public record VisitRequest(Long storeId) {
     }
 
     /**
@@ -134,7 +142,16 @@ public final class ScheduleDtos {
             /** In training (shown as "Trainee", listed last). */
             boolean trainee,
             /** Their sub area inside the area (managers and admins only); null = none (a floater across the area). */
-            Long subAreaId) {
+            Long subAreaId,
+            /** On the schedule without a store (Operations, or a manager acting as Operations): just Work or Off. */
+            boolean storeless) {
+
+        public EmployeeRow(Long employeeId, String employeeCode, String employeeName, Role role, Long homeStoreId,
+                String homeStoreName, com.example.schedulingsoftware.employee.StoreRole storeRole, int expectedWorkDays,
+                int scheduledWorkDays, List<DayCell> days, List<Long> floatStoreIds, boolean trainee, Long subAreaId) {
+            this(employeeId, employeeCode, employeeName, role, homeStoreId, homeStoreName, storeRole, expectedWorkDays,
+                    scheduledWorkDays, days, floatStoreIds, trainee, subAreaId, false);
+        }
 
         public EmployeeRow(Long employeeId, String employeeCode, String employeeName, Role role, Long homeStoreId,
                 String homeStoreName, com.example.schedulingsoftware.employee.StoreRole storeRole, int expectedWorkDays,

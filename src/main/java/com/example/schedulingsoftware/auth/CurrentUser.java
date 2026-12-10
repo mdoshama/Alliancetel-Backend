@@ -48,7 +48,8 @@ public record CurrentUser(
     }
 
     public boolean isEmployee() {
-        return role == Role.EMPLOYEE;
+        // Operations people use the app like employees: their own schedule and days off.
+        return role == Role.EMPLOYEE || role == Role.OPERATIONS;
     }
 
     public boolean isBackOffice() {

@@ -129,6 +129,29 @@ class SubAreaTest {
         assertThat(subAreaService.list(area)).extracting(x -> x.name()).containsExactly("South");
     }
 
+    @Test
+    void severalPeopleAndStoresMoveToASubAreaAtOnce() {
+        Long ann = employeeService.create(person("SB-8", "Ann", area, storeNorth, north)).employee().id();
+        Long flo = employeeService.create(person("SB-9", "Flo", area, null, null)).employee().id();
+        subAreaService.assign(area, new com.example.schedulingsoftware.area.AreaDtos.SubAreaAssignRequest(south,
+                List.of(ann, flo), List.of(storeNorth)));
+        assertThat(employeeService.findById(ann).subAreaId()).isEqualTo(south);
+        assertThat(employeeService.findById(flo).subAreaId()).isEqualTo(south);
+        assertThat(areaService.findById(area).subAreas()).filteredOn(x -> x.id().equals(south)).singleElement()
+                .satisfies(x -> {
+                    assertThat(x.employeeCount()).isEqualTo(2);
+                    assertThat(x.storeCount()).isEqualTo(2);
+                });
+        // Back to floaters; someone from another area is refused.
+        subAreaService.assign(area, new com.example.schedulingsoftware.area.AreaDtos.SubAreaAssignRequest(0L,
+                List.of(flo), null));
+        assertThat(employeeService.findById(flo).subAreaId()).isNull();
+        Long out = employeeService.create(person("SB-10", "Out", otherArea, null, null)).employee().id();
+        assertThatThrownBy(() -> subAreaService.assign(area,
+                new com.example.schedulingsoftware.area.AreaDtos.SubAreaAssignRequest(north, List.of(out), null)))
+                .isInstanceOf(BusinessRuleException.class);
+    }
+
     private static EmployeeRow row(ScheduleResponse s, Long employeeId) {
         return s.rows().stream().filter(r -> r.employeeId().equals(employeeId)).findFirst().orElseThrow();
     }

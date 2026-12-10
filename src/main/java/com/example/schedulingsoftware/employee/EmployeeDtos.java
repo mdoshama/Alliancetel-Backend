@@ -55,7 +55,22 @@ public final class EmployeeDtos {
              * Their sub area inside the area (big areas only). 0 = none (a floater across the area); null keeps the
              * current one.
              */
-            Long subAreaId) {
+            Long subAreaId,
+            /**
+             * Managers and Market Managers: also acts as Operations (on the schedule as Work or Off, no store). Null
+             * keeps the current setting.
+             */
+            Boolean operations) {
+
+        public EmployeeRequest(String employeeCode, String firstName, String lastName, String email, String phone,
+                Role role, Long areaId, Long homeStoreId, Integer workDaysPerWeek, Boolean active, Boolean primaryAtStore,
+                Boolean whatsappOptIn, Boolean emailOptIn, java.time.LocalDate birthDate,
+                java.util.List<Long> floatStoreIds, Boolean onSchedule, Boolean smsOptIn, Boolean trainee,
+                Long subAreaId) {
+            this(employeeCode, firstName, lastName, email, phone, role, areaId, homeStoreId, workDaysPerWeek, active,
+                    primaryAtStore, whatsappOptIn, emailOptIn, birthDate, floatStoreIds, onSchedule, smsOptIn, trainee,
+                    subAreaId, null);
+        }
 
         public EmployeeRequest(String employeeCode, String firstName, String lastName, String email, String phone,
                 Role role, Long areaId, Long homeStoreId, Integer workDaysPerWeek, Boolean active, Boolean primaryAtStore,
@@ -166,7 +181,11 @@ public final class EmployeeDtos {
             java.util.List<String> managedAreaNames,
             /** Their sub area inside the area; null = none (a floater across the area). */
             Long subAreaId,
-            String subAreaName) {
+            String subAreaName,
+            /** A manager or Market Manager who also acts as Operations. */
+            boolean operations,
+            /** On the schedule without a store (Operations, or a manager acting as Operations): just Work or Off. */
+            boolean storeless) {
 
         public static EmployeeResponse from(Employee e) {
             return new EmployeeResponse(
@@ -208,7 +227,9 @@ public final class EmployeeDtos {
                             .map(com.example.schedulingsoftware.area.Area::getName).sorted().toList()
                             : java.util.List.of(),
                     e.getSubArea() == null ? null : e.getSubArea().getId(),
-                    e.getSubArea() == null ? null : e.getSubArea().getName());
+                    e.getSubArea() == null ? null : e.getSubArea().getName(),
+                    e.isManagerRole() && e.isOperations(),
+                    e.isStoreless());
         }
     }
 

@@ -38,6 +38,13 @@ public class SubAreaController {
         return subAreaService.create(areaId, request);
     }
 
+    /** Admins: put several people and stores in one sub area (or in none) at once. */
+    @PostMapping("/assign")
+    public List<SubAreaResponse> assign(@PathVariable Long areaId,
+            @Valid @RequestBody AreaDtos.SubAreaAssignRequest request) {
+        return subAreaService.assign(areaId, request);
+    }
+
     @PutMapping("/{id}")
     public SubAreaResponse rename(@PathVariable Long areaId, @PathVariable Long id,
             @Valid @RequestBody SubAreaRequest request) {

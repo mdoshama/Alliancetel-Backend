@@ -364,6 +364,9 @@ public class EmployeeService {
         Employee employee = getEmployee(id);
         Long areaId = employee.getArea() == null ? null : employee.getArea().getId();
         accessPolicy.requireManagerOf(areaId);
+        if (storeId != null && employee.isStoreless()) {
+            throw new BusinessRuleException(employee.getFirstName() + " is Operations: no home store.");
+        }
         Long before = employee.getHomeStore() == null ? null : employee.getHomeStore().getId();
         boolean wasPrimary = employee.isPrimaryAtStore();
         employee.setHomeStore(storeId == null ? null : storeService.requireAssignable(storeId, areaId));
@@ -441,13 +444,22 @@ public class EmployeeService {
         // shouldn't fail because of that).
         boolean alreadyPrimaryHere = employee.getId() != null && employee.isActive() && employee.isPrimaryAtStore()
                 && employee.getHomeStore() != null && employee.getHomeStore().getId().equals(request.homeStoreId());
-        if ((request.role() == Role.MANAGER || request.role() == Role.EMPLOYEE) && request.areaId() == null) {
-            throw new BusinessRuleException("Managers and employees must be assigned to an area.");
+        if ((request.role() == Role.MANAGER || request.role() == Role.EMPLOYEE || request.role() == Role.OPERATIONS)
+                && request.areaId() == null) {
+            throw new BusinessRuleException("Managers, operations and employees must be assigned to an area.");
         }
         // A Market Manager has no home area (or store): they manage the areas an admin assigns and aren't scheduled.
         boolean market = request.role() == Role.MARKET_MANAGER;
-        Long areaId = market ? null : request.areaId();
-        Long homeStoreId = market ? null : request.homeStoreId();
+        // A manager or Market Manager can also act as Operations: on the schedule as Work or Off, with no store.
+        boolean actsAsOps = (request.role() == Role.MANAGER || market)
+                && (request.operations() != null ? request.operations() : employee.isOperations());
+        boolean storeless = request.role() == Role.OPERATIONS || actsAsOps;
+        if (market && actsAsOps && request.areaId() == null) {
+            // Schedules are made per area, so a Market Manager acting as Operations is shown on one of them.
+            throw new BusinessRuleException("Pick the area whose schedule shows them.");
+        }
+        Long areaId = market && !actsAsOps ? null : request.areaId();
+        Long homeStoreId = market || storeless ? null : request.homeStoreId();
         if (employee.getId() != null && employee.getId().equals(accessPolicy.current().id())
                 && (request.role() != Role.ADMIN || Boolean.FALSE.equals(request.active()))) {
             throw new BusinessRuleException("You cannot remove your own admin access.");
@@ -487,6 +499,7 @@ public class EmployeeService {
             }
         }
         employee.setRole(request.role());
+        employee.setOperations(actsAsOps);
         if (request.role() != Role.MARKET_MANAGER) {
             // Only Market Managers manage areas besides their own.
             employee.getManagedAreas().clear();
@@ -510,7 +523,10 @@ public class EmployeeService {
         employee.setWorkDaysPerWeek(request.workDaysPerWeek());
         // Only managers can be off the schedule (managing without working shifts); everyone else works.
         boolean wasOnSchedule = employee.isOnSchedule();
-        if (market) {
+        if (storeless) {
+            // Operations (and managers acting as Operations) are always on the schedule.
+            employee.setOnSchedule(true);
+        } else if (market) {
             employee.setOnSchedule(false);
         } else if (request.role() != Role.MANAGER) {
             employee.setOnSchedule(true);
@@ -529,7 +545,7 @@ public class EmployeeService {
                     employee.getId(), java.time.LocalDate.now(), java.time.LocalDate.now().plusYears(1)).stream()
                     .filter(r -> r.getStatus() == com.example.schedulingsoftware.dayoff.DayOffStatus.PENDING).toList());
         }
-        if (market) {
+        if (market || storeless) {
             employee.getFloatStores().clear();
         } else if (request.floatStoreIds() != null) {
             java.util.Set<com.example.schedulingsoftware.store.Store> stores = new java.util.HashSet<>();

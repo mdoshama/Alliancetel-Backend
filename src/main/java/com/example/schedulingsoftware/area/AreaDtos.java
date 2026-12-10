@@ -39,7 +39,17 @@ public final class AreaDtos {
         }
     }
 
-    public record SubAreaRef(Long id, String name) {
+    /** A sub area on the areas list, with how many active people and stores it has. */
+    public record SubAreaRef(Long id, String name, long employeeCount, long storeCount) {
+    }
+
+    /**
+     * Puts people and stores of an area in one of its sub areas at once ({@code subAreaId} null or 0 = none: the
+     * people become floaters of the area).
+     */
+    public record SubAreaAssignRequest(Long subAreaId,
+            @Size(max = 500) java.util.List<@jakarta.validation.constraints.NotNull Long> employeeIds,
+            @Size(max = 500) java.util.List<@jakarta.validation.constraints.NotNull Long> storeIds) {
     }
 
     /** A sub area of an area (a group inside a big area). */

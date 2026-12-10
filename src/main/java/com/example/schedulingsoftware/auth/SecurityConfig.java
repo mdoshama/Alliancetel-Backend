@@ -103,6 +103,8 @@ public class SecurityConfig {
 
                         // Everyone can read a schedule (employees only once published); managers build them.
                         .requestMatchers(HttpMethod.GET, "/api/schedules/**").authenticated()
+                        // Operations people mark the store they are visiting on their own work day (checked in ScheduleService).
+                        .requestMatchers(HttpMethod.PUT, "/api/schedules/*/entries/*/visit").authenticated()
                         .requestMatchers("/api/schedules/**").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
 
                         .anyRequest().authenticated())

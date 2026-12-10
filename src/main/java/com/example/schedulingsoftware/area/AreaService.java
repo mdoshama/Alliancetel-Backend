@@ -36,9 +36,12 @@ public class AreaService {
         // How an area is split is for managers and admins; employees get no sub areas.
         Map<Long, List<AreaDtos.SubAreaRef>> subs = new java.util.HashMap<>();
         if (!user.isEmployee()) {
+            Map<Long, Long> people = employeeRepository.countActiveBySubArea();
+            Map<Long, Long> stores = storeRepository.countActiveBySubArea();
             for (SubArea s : subAreaRepository.findAllByOrderByNameAsc()) {
                 subs.computeIfAbsent(s.getArea().getId(), k -> new java.util.ArrayList<>())
-                        .add(new AreaDtos.SubAreaRef(s.getId(), s.getName()));
+                        .add(new AreaDtos.SubAreaRef(s.getId(), s.getName(), people.getOrDefault(s.getId(), 0L),
+                                stores.getOrDefault(s.getId(), 0L)));
             }
         }
         return areaRepository.findAllByOrderByNameAsc().stream()
@@ -105,9 +108,19 @@ public class AreaService {
 
     private AreaResponse toResponse(Area area, long employeeCount) {
         List<AreaDtos.SubAreaRef> subs = area.getId() == null || accessPolicy.current().isEmployee() ? List.of()
-                : subAreaRepository.findByAreaIdOrderByNameAsc(area.getId()).stream()
-                        .map(s -> new AreaDtos.SubAreaRef(s.getId(), s.getName())).toList();
+                : subAreasOf(area.getId());
         return toResponse(area, employeeCount, subs);
+    }
+
+    private List<AreaDtos.SubAreaRef> subAreasOf(Long areaId) {
+        List<SubArea> list = subAreaRepository.findByAreaIdOrderByNameAsc(areaId);
+        if (list.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Long> people = employeeRepository.countActiveBySubArea();
+        Map<Long, Long> stores = storeRepository.countActiveBySubArea();
+        return list.stream().map(s -> new AreaDtos.SubAreaRef(s.getId(), s.getName(),
+                people.getOrDefault(s.getId(), 0L), stores.getOrDefault(s.getId(), 0L))).toList();
     }
 
     private AreaResponse toResponse(Area area, long employeeCount, List<AreaDtos.SubAreaRef> subAreas) {

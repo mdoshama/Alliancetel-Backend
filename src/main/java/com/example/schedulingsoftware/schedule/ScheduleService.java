@@ -59,7 +59,8 @@ import lombok.RequiredArgsConstructor;
 public class ScheduleService {
 
     /** Managers work the floor too, so they are scheduled alongside employees. */
-    private static final Set<Role> SCHEDULED_ROLES = EnumSet.of(Role.MANAGER, Role.MARKET_MANAGER, Role.EMPLOYEE);
+    private static final Set<Role> SCHEDULED_ROLES = EnumSet.of(Role.MANAGER, Role.MARKET_MANAGER, Role.EMPLOYEE,
+            Role.OPERATIONS);
     /**
      * Schedules start with everyone working, so there is no regular day off to give back when a request is approved:
      * the approved day simply becomes a day off.
@@ -242,8 +243,8 @@ public class ScheduleService {
 
         List<Employee> staff = employeeRepository
                 .findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, SCHEDULED_ROLES).stream()
-                .filter(Employee::worksShifts).toList();
-        if (staff.isEmpty()) {
+                .filter(Employee::isStoreStaff).toList();
+        if (staff.isEmpty() && storeless(areaId).isEmpty()) {
             throw new BusinessRuleException("Area '" + area.getName() + "' has no active staff to schedule.");
         }
 
@@ -266,7 +267,97 @@ public class ScheduleService {
                     schedule.getEntries().add(new ScheduleEntry(schedule, employee, date, type, homeStoreOf(employee))));
         }
         assignStores(schedule);
+        addStorelessRows(schedule);
         schedule.setUpdatedAt(Instant.now());
+        scheduleRepository.flush();
+        return toResponse(schedule);
+    }
+
+    /** Operations people of an area (and managers acting as Operations): on the schedule with no store. */
+    private List<Employee> storeless(Long areaId) {
+        return employeeRepository
+                .findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, SCHEDULED_ROLES).stream()
+                .filter(e -> e.worksShifts() && e.isStoreless()).toList();
+    }
+
+    /**
+     * Adds the week of everyone who is on the schedule without a store (Operations): each day is Work or Off. Days
+     * off are their approved requests, then their regular days, then days the system spreads over the week, up to
+     * their usual number (1 for a 6-day worker); days every store is closed are off for them too. They are planned
+     * apart from the store staff, so they never count for a store's staffing or anyone else's day off.
+     */
+    private void addStorelessRows(WeeklySchedule schedule) {
+        Long areaId = schedule.getArea().getId();
+        LocalDate weekStart = schedule.getWeekStart();
+        List<Employee> people = storeless(areaId);
+        if (people.isEmpty()) {
+            return;
+        }
+        Map<Long, Set<LocalDate>> approved = dayOffRepository
+                .findForArea(areaId, DayOffStatus.APPROVED, weekStart, schedule.getWeekEnd()).stream()
+                .collect(Collectors.groupingBy(r -> r.getEmployee().getId(),
+                        Collectors.mapping(DayOffRequest::getOffDate, Collectors.toSet())));
+        Set<Long> fullWeek = fullWeeks.findForArea(areaId, weekStart).stream()
+                .map(f -> f.getEmployee().getId()).collect(Collectors.toSet());
+        List<EmployeeInput> inputs = new ArrayList<>();
+        for (Employee e : people) {
+            Set<LocalDate> off = new HashSet<>(approved.getOrDefault(e.getId(), Set.of()));
+            int usual = fullWeek.contains(e.getId()) ? 0 : Math.max(0, 7 - e.getWorkDaysPerWeek());
+            for (java.time.DayOfWeek regular : new java.util.TreeSet<>(e.getRegularDaysOff())) {
+                if (off.size() >= usual) {
+                    break;
+                }
+                off.add(weekStart.plusDays(regular.getValue() - 1L));
+            }
+            inputs.add(new EmployeeInput(e.getId(), fullWeek.contains(e.getId()) ? 7 : e.getWorkDaysPerWeek(), off, null));
+        }
+        Map<Long, Map<LocalDate, DayType>> plan = generator.generate(weekStart, inputs);
+        offWhereEveryStoreIsClosed(areaId, plan);
+        for (Employee e : people) {
+            Set<LocalDate> asked = approved.getOrDefault(e.getId(), Set.of());
+            plan.get(e.getId()).forEach((date, type) -> schedule.getEntries().add(new ScheduleEntry(schedule, e, date,
+                    type == DayType.REQUESTED_OFF && !asked.contains(date) ? DayType.OFF : type, null)));
+        }
+    }
+
+    /**
+     * An Operations person marks the store they are visiting on one of their work days (or clears it with no store).
+     * They can do it themselves on a published week; managers of the area and admins can do it on any. A visit is
+     * only a note on their day: it never counts for the store's staffing.
+     */
+    @Transactional
+    public ScheduleResponse setVisit(Long scheduleId, Long entryId, Long storeId) {
+        WeeklySchedule schedule = scheduleRepository.findById(scheduleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Schedule", scheduleId));
+        ScheduleEntry entry = entry(schedule, entryId);
+        Employee person = entry.getEmployee();
+        boolean ownPublishedDay = person.getId().equals(accessPolicy.current().id())
+                && schedule.getStatus() == ScheduleStatus.PUBLISHED && schedule.getKind() == ScheduleKind.MAIN;
+        if (!ownPublishedDay) {
+            accessPolicy.requireManagerOf(schedule.getArea().getId());
+        }
+        if (!person.isStoreless()) {
+            throw new BusinessRuleException("Store visits are for Operations.");
+        }
+        if (entry.getType() != DayType.WORK) {
+            throw new BusinessRuleException(person.getFirstName() + " isn't working that day.");
+        }
+        if (storeId == null) {
+            entry.setVisitStore(null);
+        } else {
+            Store store = storeRepository.findById(storeId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Store", storeId));
+            // A store of this schedule's area, or of another area the person manages (Market Managers).
+            Long storeArea = store.getArea().getId();
+            if (!store.isActive() || !(storeArea.equals(schedule.getArea().getId())
+                    || person.managedAreaIds().contains(storeArea))) {
+                throw new BusinessRuleException(store.getName() + " can't be visited from this schedule.");
+            }
+            entry.setVisitStore(store);
+        }
+        if (schedule.getStatus() == ScheduleStatus.DRAFT) {
+            schedule.setUpdatedAt(Instant.now());
+        }
         scheduleRepository.flush();
         return toResponse(schedule);
     }
@@ -337,7 +428,8 @@ public class ScheduleService {
             Store home = homeStoreOf(entry.getEmployee());
             entry.setStore(home != null && home.isOpenOn(entry.getWorkDate()) ? home : null);
         }
-        if (type == DayType.WORK && entry.getStore() == null && anyStoreOpen(schedule, entry.getWorkDate())) {
+        if (type == DayType.WORK && entry.getStore() == null && !entry.getEmployee().isStoreless()
+                && anyStoreOpen(schedule, entry.getWorkDate())) {
             throw new BusinessRuleException("Pick the store " + entry.getEmployee().getFirstName()
                     + " works at on this day.");
         }
@@ -933,8 +1025,8 @@ public class ScheduleService {
         }
         List<Employee> staff = employeeRepository
                 .findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, SCHEDULED_ROLES).stream()
-                .filter(Employee::worksShifts).toList();
-        if (staff.isEmpty()) {
+                .filter(Employee::isStoreStaff).toList();
+        if (staff.isEmpty() && storeless(areaId).isEmpty()) {
             throw new BusinessRuleException("Area '" + area.getName() + "' has no active staff to schedule.");
         }
         WeeklySchedule draft = scheduleRepository.findByAreaIdAndWeekStartAndKind(areaId, weekStart, kind)
@@ -978,6 +1070,8 @@ public class ScheduleService {
                 draft.getEntries().add(new ScheduleEntry(draft, e, date, type, null));
             }
         }
+        // Operations people have no store to be placed at: their week is decided here on every kind of draft.
+        addStorelessRows(draft);
         draft.setUpdatedAt(Instant.now());
         scheduleRepository.flush();
         return toResponse(draft);
@@ -1018,6 +1112,13 @@ public class ScheduleService {
         Map<LocalDate, Set<Long>> off = new HashMap<>();
         dates.forEach(d -> off.put(d, new HashSet<>()));
         for (ScheduleEntry e : schedule.getEntries()) {
+            if (e.getEmployee().isStoreless()) {
+                // Operations: no store to fill, and they don't count for the stores' staffing.
+                if (e.getType() == DayType.UNSET) {
+                    e.setType(openDays.contains(e.getWorkDate()) ? DayType.WORK : DayType.OFF);
+                }
+                continue;
+            }
             byEmployee.computeIfAbsent(e.getEmployee().getId(), k -> new ArrayList<>()).add(e);
             if (e.getType() == DayType.UNSET && !openDays.contains(e.getWorkDate())) {
                 e.setType(DayType.OFF); // Every store is closed: nobody works.
@@ -1197,7 +1298,7 @@ public class ScheduleService {
         heldKeys(ScheduleKind.SYSTEM, areaId, week, week.plusDays(6)).stream().map(k -> "H" + k).sorted()
                 .forEach(b::append);
         employeeRepository.findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, SCHEDULED_ROLES)
-                .stream().filter(Employee::worksShifts)
+                .stream().filter(Employee::isStoreStaff)
                 .map(e -> "E" + e.getId() + ":" + e.getWorkDaysPerWeek() + ":" + e.getStoreRole() + ":"
                         + (homeStoreOf(e) == null ? "" : homeStoreOf(e).getId()) + ":" + new java.util.TreeSet<>(e.floatStoreIds())
                         + ":" + new java.util.TreeSet<>(e.getRegularDaysOff()))
@@ -1484,9 +1585,12 @@ public class ScheduleService {
                 .thenComparing(EmployeeRow::employeeId);
     }
 
-    /** 0 = managers, 1 = employees, 2 = trainees. */
+    /** 0 = managers, 1 = operations, 2 = employees, 3 = trainees. */
     static int rowGroup(EmployeeRow r) {
-        return (r.role() == Role.MANAGER || r.role() == Role.MARKET_MANAGER) ? 0 : r.trainee() ? 2 : 1;
+        if (r.role() == Role.MANAGER || r.role() == Role.MARKET_MANAGER) {
+            return 0;
+        }
+        return r.role() == Role.OPERATIONS ? 1 : r.trainee() ? 3 : 2;
     }
 
     /** Where an approved day off came from, for the label managers and admins see on the schedule. */
@@ -1539,7 +1643,7 @@ public class ScheduleService {
     public int shortWith(Long areaId, LocalDate date, Set<Long> offIds) {
         List<Employee> staff = employeeRepository
                 .findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, SCHEDULED_ROLES).stream()
-                .filter(Employee::worksShifts).toList();
+                .filter(Employee::isStoreStaff).toList();
         Coverage coverage = Coverage.of(storeRepository.findByAreaIdOrderByNameAsc(areaId), staff);
         return coverage.day(date, offIds).shortBy();
     }
@@ -1558,12 +1662,13 @@ public class ScheduleService {
     public DayRoom dayRoom(Employee employee, LocalDate date, Collection<DayOffStatus> openStatuses,
             boolean reservedCanMove) {
         Long areaId = employee.getArea() == null ? null : employee.getArea().getId();
-        if (areaId == null) {
+        if (areaId == null || employee.isStoreless()) {
+            // Operations people cover no store: their day off never leaves a store short.
             return new DayRoom(date, 0, 0, List.of(), false, List.of());
         }
         List<Employee> staff = employeeRepository
                 .findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, SCHEDULED_ROLES).stream()
-                .filter(Employee::worksShifts).toList();
+                .filter(Employee::isStoreStaff).toList();
         Coverage coverage = Coverage.of(storeRepository.findByAreaIdOrderByNameAsc(areaId), staff);
         Map<Long, String> asked = new LinkedHashMap<>();
         boolean weekPublished = scheduleRepository.findByAreaIdAndWeekStart(areaId, DayOffService.weekStart(date))
@@ -1576,7 +1681,7 @@ public class ScheduleService {
                 canMove.add(e.getId());
                 continue;
             }
-            if (e.worksShifts() && !e.getId().equals(employee.getId())) {
+            if (e.isStoreStaff() && !e.getId().equals(employee.getId())) {
                 asked.put(e.getId(), e.getFirstName());
             }
         }
@@ -1932,7 +2037,7 @@ public class ScheduleService {
             DayOffRequest extra) {
         List<Employee> staff = employeeRepository
                 .findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, SCHEDULED_ROLES).stream()
-                .filter(Employee::worksShifts).toList();
+                .filter(Employee::isStoreStaff).toList();
         Map<Long, Set<LocalDate>> off = new HashMap<>();
         approved.forEach(r -> off.computeIfAbsent(r.getEmployee().getId(), k -> new java.util.HashSet<>()).add(r.getOffDate()));
         if (extra != null) {
@@ -2051,6 +2156,9 @@ public class ScheduleService {
 
         List<StoreAssigner.WorkSlot> slots = new ArrayList<>();
         for (ScheduleEntry e : schedule.getEntries()) {
+            if (e.getEmployee().isStoreless()) {
+                continue; // Operations: never placed at a store.
+            }
             if (e.getType() != DayType.WORK) {
                 e.setStore(null);
                 e.setAutoAssigned(false);
@@ -2150,8 +2258,10 @@ public class ScheduleService {
         Map<Long, List<ScheduleEntry>> byEmployee = new LinkedHashMap<>();
         Map<LocalDate, Integer> headCount = new HashMap<>();
         for (ScheduleEntry entry : schedule.getEntries()) {
+            settleStoreless(entry);
             byEmployee.computeIfAbsent(entry.getEmployee().getId(), k -> new ArrayList<>()).add(entry);
-            if (entry.getType() == DayType.WORK) {
+            // Operations people aren't store staff: they don't count as working at the stores.
+            if (entry.getType() == DayType.WORK && !entry.getEmployee().isStoreless()) {
                 headCount.merge(entry.getWorkDate(), 1, Integer::sum);
             }
         }
@@ -2209,7 +2319,10 @@ public class ScheduleService {
                                             ? sourceByDay.getOrDefault(x.getEmployee().getId() + "|" + x.getWorkDate(),
                                                     "REQUESTED")
                                             : null,
-                                    changedFromSystem(schedule, x)))
+                                    changedFromSystem(schedule, x),
+                                    x.getVisitStore() == null ? null : x.getVisitStore().getId(),
+                                    x.getVisitStore() == null ? null : x.getVisitStore().getName(),
+                                    x.getVisitStore() == null ? null : x.getVisitStore().getDisplayColor()))
                             .toList();
                     int working = (int) cells.stream().filter(c -> c.type() == DayType.WORK).count();
                     Store home = e.getHomeStore();
@@ -2218,7 +2331,8 @@ public class ScheduleService {
                             hideStoreRoles ? null : e.getStoreRole(),
                             fullWeek.contains(e.getId()) ? 7 : e.getWorkDaysPerWeek(), working, cells,
                             hideStoreRoles ? List.of() : List.copyOf(e.floatStoreIds()), e.isTrainee(),
-                            hideStoreRoles || e.getSubArea() == null ? null : e.getSubArea().getId());
+                            hideStoreRoles || e.getSubArea() == null ? null : e.getSubArea().getId(),
+                            e.isStoreless());
                 })
                 .sorted(rowOrder(byEmployee))
                 .toList();
@@ -2275,13 +2389,36 @@ public class ScheduleService {
                                 .toList());
     }
 
+    /**
+     * Operations people are never placed at a store. Wherever a change put one of them at a store (a swap, a drag onto
+     * a store), that store becomes the one they are visiting that day; days off have no visit. Anyone else has none.
+     */
+    private static void settleStoreless(ScheduleEntry entry) {
+        if (!entry.getEmployee().isStoreless()) {
+            if (entry.getVisitStore() != null) {
+                entry.setVisitStore(null);
+            }
+            return;
+        }
+        if (entry.getStore() != null) {
+            if (entry.getType() == DayType.WORK) {
+                entry.setVisitStore(entry.getStore());
+            }
+            entry.setStore(null);
+            entry.setAutoAssigned(false);
+        }
+        if (entry.getType() != DayType.WORK && entry.getVisitStore() != null) {
+            entry.setVisitStore(null);
+        }
+    }
+
     /** Head count per store per day, including any inactive store still on the schedule and unassigned work days. */
     private static List<StoreCoverage> storeCoverage(WeeklySchedule schedule, List<LocalDate> dates,
             List<Store> areaStores) {
         Map<Long, int[]> counts = new HashMap<>();
         int[] unassigned = new int[7];
         for (ScheduleEntry entry : schedule.getEntries()) {
-            if (entry.getType() != DayType.WORK) {
+            if (entry.getType() != DayType.WORK || entry.getEmployee().isStoreless()) {
                 continue;
             }
             int day = dates.indexOf(entry.getWorkDate());

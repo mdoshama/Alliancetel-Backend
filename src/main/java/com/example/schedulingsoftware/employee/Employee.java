@@ -128,6 +128,14 @@ public class Employee {
     private boolean onSchedule = true;
 
     /**
+     * A manager or Market Manager who also acts as Operations: they keep everything a manager can do, and are on
+     * their area's schedule as just Work or Off (no store), like the OPERATIONS role. False for everyone else.
+     */
+    @Column(name = "acts_as_operations", nullable = false)
+    @ColumnDefault("false")
+    private boolean operations;
+
+    /**
      * In training: shown as "Trainee" and listed after everyone else on the schedule. Otherwise works like an employee
      * (shifts, day-off requests). Only for the EMPLOYEE role.
      */
@@ -250,7 +258,20 @@ public class Employee {
     /** Primaries and managers stay at their home store unless a manager moves them by hand. */
     /** Active store staff who work shifts (see {@link #onSchedule}). */
     public boolean worksShifts() {
-        return active && onSchedule && (role == Role.EMPLOYEE || isManagerRole());
+        return active && onSchedule && (role == Role.EMPLOYEE || role == Role.OPERATIONS || isManagerRole());
+    }
+
+    /**
+     * On the schedule without a store: the Operations role, or a manager / Market Manager who also acts as
+     * Operations. Their days are just Work or Off; they don't count for any store's staffing.
+     */
+    public boolean isStoreless() {
+        return role == Role.OPERATIONS || (isManagerRole() && operations);
+    }
+
+    /** On the schedule and placed at stores: the people the stores' staffing and the day-off planning count. */
+    public boolean isStoreStaff() {
+        return worksShifts() && !isStoreless();
     }
 
     public boolean isAnchoredToStore() {

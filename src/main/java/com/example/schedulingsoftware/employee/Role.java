@@ -12,6 +12,11 @@ public enum Role {
     MARKET_MANAGER,
     /** Works shifts and requests days off. */
     EMPLOYEE,
+    /**
+     * Operations: on the weekly schedule like an employee (and asks for days off like one), but never placed at a
+     * store: each day is just Work or Off. On a work day they can mark a store they are visiting.
+     */
+    OPERATIONS,
     /** Office staff who clock store staff in and out (watching the store cameras). Only sees the Time Clock. */
     BACK_OFFICE
 }

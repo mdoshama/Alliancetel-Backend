@@ -114,7 +114,7 @@ public class TimeClockService {
         Set<Long> placed = new HashSet<>();
         for (ScheduleEntry shift : dayOf.values()) {
             Employee e = shift.getEmployee();
-            if (!e.isActive() || !e.worksShifts()) {
+            if (!e.isActive() || !e.isStoreStaff()) {
                 continue;
             }
             if (shift.getType() == DayType.WORK) {
@@ -237,7 +237,7 @@ public class TimeClockService {
         CurrentUser user = requireEditor();
         Employee e = employees.findById(request.employeeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", request.employeeId()));
-        if (!e.worksShifts()) {
+        if (!e.isStoreStaff()) {
             throw new BusinessRuleException(e.getFullName() + " isn't store staff who works shifts, so they aren't "
                     + "clocked in.");
         }

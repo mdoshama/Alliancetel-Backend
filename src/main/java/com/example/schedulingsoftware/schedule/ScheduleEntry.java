@@ -57,6 +57,14 @@ public class ScheduleEntry {
     @JoinColumn(name = "store_id")
     private Store store;
 
+    /**
+     * Operations people (no store of their own): the store they are visiting on this work day, if they marked one.
+     * It never counts for the store's staffing. Null for everyone else.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "visit_store_id")
+    private Store visitStore;
+
     /** True when the scheduler sent this person to a store other than their home store to cover a minimum. */
     @Column(nullable = false)
     @ColumnDefault("false")

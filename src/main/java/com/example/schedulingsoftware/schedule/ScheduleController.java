@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -247,5 +248,12 @@ public class ScheduleController {
     @PostMapping("/{scheduleId}/revert-to-draft")
     public ScheduleResponse revertToDraft(@PathVariable Long scheduleId) {
         return scheduleService.revertToDraft(scheduleId);
+    }
+
+    /** Operations people: the store they visit on a work day (their own published day, or a manager / admin). */
+    @PutMapping("/{id}/entries/{entryId}/visit")
+    public ScheduleResponse setVisit(@PathVariable Long id, @PathVariable Long entryId,
+            @RequestBody ScheduleDtos.VisitRequest request) {
+        return scheduleService.setVisit(id, entryId, request.storeId());
     }
 }
