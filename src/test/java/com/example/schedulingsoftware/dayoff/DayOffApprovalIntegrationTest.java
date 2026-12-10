@@ -335,12 +335,13 @@ class DayOffApprovalIntegrationTest {
         assertTrue(e.getMessage().contains("already made"), e.getMessage());
         assertEquals(DayOffStatus.PENDING,
                 dayOffService.create(new CreateDayOffRequest(cara, List.of(busy), "Urgent", true)).getFirst().status());
-        // The manager decides: given straight away.
+        // With an emergency waiting, every other day off she has that week waits next to it (the day the manager gave
+        // on the schedule too), so a manager or admin decides each of her days.
         TestUsers.signInAsAdmin();
         LocalDate caraOff = row(s, cara).days().stream().filter(c -> c.type() == DayType.OFF).findFirst().orElseThrow().date();
-        assertEquals(DayOffStatus.APPROVED,
+        assertEquals(DayOffStatus.PENDING,
                 dayOffRequestRepository.findByEmployeeIdAndOffDate(cara, caraOff).orElseThrow().getStatus(),
-                "the day off the manager gave on the schedule is hers on her side too");
+                "the day the manager gave on the schedule waits with her emergency");
     }
 
     @Test
