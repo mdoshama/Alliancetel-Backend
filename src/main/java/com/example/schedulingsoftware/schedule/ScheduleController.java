@@ -179,6 +179,26 @@ public class ScheduleController {
         return pastWeekLock.lockAgain(id);
     }
 
+    /** Market Managers and admins: people in other areas who could cover a store here on a day. */
+    @GetMapping("/borrow-candidates")
+    public List<ScheduleDtos.BorrowCandidate> borrowCandidates(@RequestParam Long areaId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return scheduleService.borrowCandidates(areaId, date);
+    }
+
+    /** Market Managers and admins: bring someone from another area to a store here for a day. */
+    @PostMapping("/{scheduleId}/borrow")
+    public ScheduleResponse borrow(@PathVariable Long scheduleId, @Valid @RequestBody ScheduleDtos.BorrowRequest request) {
+        return scheduleService.borrow(scheduleId, request.employeeId(), request.date(), request.storeId());
+    }
+
+    /** Sends a borrowed person back. */
+    @org.springframework.web.bind.annotation.DeleteMapping("/borrowed/{id}")
+    public ResponseEntity<Void> unborrow(@PathVariable Long id) {
+        scheduleService.unborrow(id);
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/generate")
     public ScheduleResponse generate(@Valid @RequestBody GenerateScheduleRequest request) {
         accessPolicy.requireManagerOf(request.areaId());

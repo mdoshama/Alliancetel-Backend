@@ -53,6 +53,7 @@ class RolesTest {
     Long storeB;
     Long otherStore;
     Long ann;
+    Long oli;
     Long manager;
     final LocalDate week = com.example.schedulingsoftware.dayoff.DayOffService.weekStart(LocalDate.now()).plusWeeks(1);
 
@@ -66,7 +67,7 @@ class RolesTest {
         otherStore = storeService.create(new StoreRequest(otherArea, "RL O Store", "RO", null, 1, true, null, null, null, null)).id();
         ann = employeeService.create(person("RL-1", "Ann", Role.EMPLOYEE, area, storeA, null)).employee().id();
         employeeService.create(person("RL-2", "Bob", Role.EMPLOYEE, area, storeB, null));
-        employeeService.create(person("RL-3", "Oli", Role.EMPLOYEE, otherArea, otherStore, null));
+        oli = employeeService.create(person("RL-3", "Oli", Role.EMPLOYEE, otherArea, otherStore, null)).employee().id();
         manager = employeeService.create(person("RL-4", "Max", Role.MANAGER, area, storeA, null)).employee().id();
     }
 
@@ -199,6 +200,61 @@ class RolesTest {
         TestUsers.signInAs(manager, Role.MANAGER, area);
         assertThatThrownBy(() -> employeeService.setOwnSchedule(false, null, null))
                 .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void aMarketManagerBringsSomeoneInFromAnotherAreaForADay() {
+        Long mm = employeeService.create(person("RL-14", "Mia", Role.MARKET_MANAGER, null, null, false)).employee().id();
+        employeeService.setManagedAreas(mm, List.of(area));
+        ScheduleResponse here = scheduleService.generate(area, week, true);
+        ScheduleResponse there = scheduleService.generate(otherArea, week, true);
+        DayCell oliWork = row(there, oli).days().stream().filter(c -> c.type() == DayType.WORK).findFirst().orElseThrow();
+        // Another of their days is a day off at home.
+        DayCell oliOff = row(there, oli).days().stream()
+                .filter(c -> c.type() == DayType.WORK && !c.date().equals(oliWork.date())).findFirst().orElseThrow();
+        scheduleService.updateEntry(there.id(), oliOff.entryId(), DayType.OFF, null);
+        int dayIndex = here.dates().indexOf(oliWork.date());
+        int before = here.storeCoverage().stream().filter(c -> storeA.equals(c.storeId())).findFirst().orElseThrow()
+                .dailyHeadCount().get(dayIndex);
+
+        // A manager of one area can't; the area's Market Manager can.
+        TestUsers.signInAs(manager, Role.MANAGER, area);
+        assertThatThrownBy(() -> scheduleService.borrow(here.id(), oli, oliWork.date(), storeA))
+                .isInstanceOf(AccessDeniedException.class);
+        TestUsers.signInAsMarketManager(mm, null, Set.of(area));
+        assertThat(scheduleService.borrowCandidates(area, oliWork.date()))
+                .filteredOn(c -> c.employeeId().equals(oli)).singleElement()
+                .satisfies(c -> assertThat(c.day()).isEqualTo(DayType.WORK));
+        assertThatThrownBy(() -> scheduleService.borrow(here.id(), oli, oliOff.date(), storeA))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> scheduleService.borrow(here.id(), ann, oliWork.date(), storeA))
+                .isInstanceOf(BusinessRuleException.class);
+
+        ScheduleResponse after = scheduleService.borrow(here.id(), oli, oliWork.date(), storeA);
+        assertThat(after.borrowed()).singleElement().satisfies(b -> {
+            assertThat(b.employeeId()).isEqualTo(oli);
+            assertThat(b.homeAreaName()).isEqualTo("RL Other");
+            assertThat(b.storeId()).isEqualTo(storeA);
+        });
+        // They count at the store they cover...
+        assertThat(after.storeCoverage().stream().filter(c -> storeA.equals(c.storeId())).findFirst().orElseThrow()
+                .dailyHeadCount().get(dayIndex)).isEqualTo(before + 1);
+        assertThatThrownBy(() -> scheduleService.borrow(here.id(), oli, oliWork.date(), storeB))
+                .isInstanceOf(BusinessRuleException.class);
+
+        // ...and not at home that day, where their day says where they are.
+        TestUsers.signInAsAdmin();
+        ScheduleResponse home = scheduleService.find(otherArea, week).orElseThrow();
+        assertThat(row(home, oli).days()).filteredOn(c -> c.date().equals(oliWork.date())).singleElement()
+                .satisfies(c -> assertThat(c.lentTo()).isEqualTo("RL A Store · RL Area"));
+        assertThat(home.storeCoverage().stream().filter(c -> otherStore.equals(c.storeId())).findFirst().orElseThrow()
+                .dailyHeadCount().get(dayIndex)).isZero();
+
+        // Sent back: everything is as before.
+        scheduleService.unborrow(after.borrowed().get(0).id());
+        assertThat(scheduleService.find(area, week).orElseThrow().borrowed()).isEmpty();
+        assertThat(row(scheduleService.find(otherArea, week).orElseThrow(), oli).days())
+                .allSatisfy(c -> assertThat(c.lentTo()).isNull());
     }
 
     @Test

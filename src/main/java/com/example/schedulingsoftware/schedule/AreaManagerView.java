@@ -54,7 +54,8 @@ final class AreaManagerView {
                 r.weekEnd(), r.status(), r.publishedAt(), r.updatedAt(), r.draftSavedAt(), r.changedSinceSave(),
                 r.dates(), headCount, requests.size(), stores, coverage, gaps, rows, requests, r.kind(), r.blankDays(),
                 // One group: no sub area headings or filters to show.
-                List.of(), r.visitors().stream().filter(v -> storeIds.contains(v.storeId())).toList());
+                List.of(), r.visitors().stream().filter(v -> storeIds.contains(v.storeId())).toList(),
+                r.borrowed().stream().filter(v -> storeIds.contains(v.storeId())).toList());
     }
 
     private static boolean worksAt(DayCell c, Set<Long> storeIds) {

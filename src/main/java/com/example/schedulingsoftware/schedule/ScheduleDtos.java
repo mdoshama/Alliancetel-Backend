@@ -105,7 +105,9 @@ public final class ScheduleDtos {
             /** Operations people: the store they are visiting on this work day (name and color too); null otherwise. */
             Long visitStoreId,
             String visitStoreName,
-            String visitStoreColor) {
+            String visitStoreColor,
+            /** Away that day covering a store in another area ("Hollywood · Los Angeles"); null otherwise. */
+            String lentTo) {
     }
 
     /** Operations people: the store they visit on a work day; null clears it. */
@@ -255,7 +257,26 @@ public final class ScheduleDtos {
             /** The area's sub areas, A to Z (managers and admins only); empty when the area isn't split. */
             List<SubAreaRef> subAreas,
             /** Operations and Trainers from other areas visiting one of this area's stores this week, by day. */
-            List<Visitor> visitors) {
+            List<Visitor> visitors,
+            /** People brought in from other areas to cover a store here for a day (they count at that store). */
+            List<Borrowed> borrowed) {
+    }
+
+    /** Someone from another area covering a store of this area for a day. */
+    public record Borrowed(Long id, Long employeeId, String employeeName, String homeAreaName, LocalDate date,
+            Long storeId, String storeName, String storeColor) {
+    }
+
+    /** Bring someone from another area to a store of this schedule's area for a day. */
+    public record BorrowRequest(@NotNull Long employeeId, @NotNull LocalDate date, @NotNull Long storeId) {
+    }
+
+    /**
+     * Someone who could be brought in on a day: {@code day} is WORK or OFF on their own area's schedule, or null
+     * when that week isn't made there yet.
+     */
+    public record BorrowCandidate(Long employeeId, String employeeName, String areaName, String homeStoreName,
+            DayType day, boolean alreadyBorrowed) {
     }
 
     /** Someone on another area's schedule who visits a store of this area on a day. */
