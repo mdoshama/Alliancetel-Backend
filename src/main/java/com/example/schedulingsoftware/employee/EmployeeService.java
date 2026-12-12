@@ -117,15 +117,34 @@ public class EmployeeService {
             if (query != null && !query.isBlank()) {
                 String like = "%" + escapeLike(shorten(query).toLowerCase(Locale.ROOT)) + "%";
                 // "ana lopez" also matches first + last name together.
-                predicates.add(cb.or(
+                List<Predicate> matches = new ArrayList<>(List.of(
                         cb.like(cb.lower(root.get("firstName")), like, '\\'),
                         cb.like(cb.lower(root.get("lastName")), like, '\\'),
                         cb.like(cb.lower(cb.concat(cb.concat(root.get("firstName"), " "), root.get("lastName"))), like, '\\'),
                         cb.like(cb.lower(root.get("email")), like, '\\'),
                         cb.like(cb.lower(root.get("employeeCode")), like, '\\')));
+                // A phone number, however it's typed: "(619) 555-0142", "619.555.0142" or just "0142".
+                String digits = phoneDigits(query);
+                if (digits != null) {
+                    matches.add(cb.like(root.get("phone"), "%" + digits + "%"));
+                }
+                predicates.add(cb.or(matches.toArray(new Predicate[0])));
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
+    }
+
+    /**
+     * The digits of a search that looks like a phone number (only digits, spaces and + ( ) - . with at least three
+     * digits), to match against the saved form (+16195550142); null for anything else.
+     */
+    static String phoneDigits(String query) {
+        String q = query.trim();
+        if (!q.matches("[0-9+() .-]+")) {
+            return null;
+        }
+        String digits = q.replaceAll("\\D", "");
+        return digits.length() >= 3 && digits.length() <= 15 ? digits : null;
     }
 
     /** A search term trimmed and cut to 100 characters. */

@@ -114,6 +114,23 @@ class PagingIntegrationTest {
     }
 
     @Test
+    void searchesByPhoneNumberHoweverItIsTyped() {
+        employeeService.create(new EmployeeRequest("PG-P1", "Phil", "Phoner", "pgp1@test.example", "(619) 555-0142",
+                Role.EMPLOYEE, area, null, 6, true, null));
+        employeeService.create(new EmployeeRequest("PG-P2", "Faye", "Phoner", "pgp2@test.example", "760-555-0199",
+                Role.EMPLOYEE, area, null, 6, true, null));
+        assertEquals("Phil", page(null, null, "(619) 555-0142", 0, 25).content().getFirst().firstName());
+        assertEquals(1, page(null, null, "6195550142", 0, 25).totalElements());
+        assertEquals(1, page(null, null, "619.555.0142", 0, 25).totalElements());
+        assertEquals(1, page(null, null, "+1 619 555 0142", 0, 25).totalElements());
+        assertEquals(1, page(null, null, "0199", 0, 25).totalElements());
+        assertEquals(2, page(null, null, "555-01", 0, 25).totalElements());
+        // Too short to be a phone search, and words are never matched against phones.
+        assertEquals(0, page(null, null, "55", 0, 25).totalElements());
+        assertEquals(2, page(null, null, "phoner", 0, 25).totalElements());
+    }
+
+    @Test
     void managersOnlySeeTheirOwnArea() {
         TestUsers.signInAs(people.getFirst(), Role.MANAGER, otherArea);
         PageResponse<EmployeeResponse> result = employeeService.page(null, null, null, null, null, null, 0, 25, null);
