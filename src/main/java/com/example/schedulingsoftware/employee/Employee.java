@@ -259,7 +259,7 @@ public class Employee {
     /** Active store staff who work shifts (see {@link #onSchedule}). */
     public boolean worksShifts() {
         return active && onSchedule && (role == Role.EMPLOYEE || role == Role.OPERATIONS || role == Role.TRAINER
-                || isManagerRole());
+                || role == Role.AREA_MANAGER || isManagerRole());
     }
 
     /**

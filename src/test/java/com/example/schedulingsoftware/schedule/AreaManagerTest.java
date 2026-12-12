@@ -85,16 +85,19 @@ class AreaManagerTest {
     }
 
     @Test
-    void anAreaManagerNeedsAnAreaAndIsNeverOnTheSchedule() {
+    void anAreaManagerNeedsAnAreaAndWorksInAStoreLikeAnEmployee() {
         assertThatThrownBy(() -> employeeService.create(person("AM-9", "No", Role.AREA_MANAGER, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class);
         Long am = areaManager("AM-4", north);
         EmployeeResponse saved = employeeService.findById(am);
-        assertThat(saved.homeStoreId()).isNull();
+        assertThat(saved.homeStoreId()).isEqualTo(storeNorth);
         assertThat(saved.subAreaId()).isEqualTo(north);
 
+        // On the schedule at their store, listed after the manager and before the employees.
         ScheduleResponse s = scheduleService.generate(area, week, true);
-        assertThat(s.rows()).extracting(EmployeeRow::employeeId).doesNotContain(am);
+        assertThat(s.rows()).extracting(EmployeeRow::employeeId).containsSubsequence(manager, am, ann);
+        assertThat(s.rows()).filteredOn(r -> r.employeeId().equals(am)).singleElement()
+                .satisfies(r -> assertThat(r.days()).anySatisfy(c -> assertThat(c.storeId()).isEqualTo(storeNorth)));
     }
 
     @Test
@@ -104,7 +107,10 @@ class AreaManagerTest {
 
         TestUsers.signInAs(am, Role.AREA_MANAGER, area);
         ScheduleResponse mine = scheduleService.find(area, week).orElseThrow();
-        assertThat(mine.rows()).extracting(EmployeeRow::employeeId).contains(ann).doesNotContain(bob);
+        assertThat(mine.rows()).extracting(EmployeeRow::employeeId).contains(ann, am).doesNotContain(bob);
+        // They see the draft, and who is primary: more than an employee does.
+        assertThat(mine.status()).isEqualTo(ScheduleStatus.DRAFT);
+        assertThat(mine.rows()).anySatisfy(r -> assertThat(r.storeRole()).isNotNull());
         assertThat(mine.stores()).extracting(ScheduleDtos.StoreRef::id).containsExactly(storeNorth);
         assertThat(mine.areaName()).endsWith("North");
         // Nothing to approve or revoke from their view.
@@ -191,7 +197,10 @@ class AreaManagerTest {
         assertThat(AreaManagerFilterAccess.allowed("PUT", "/api/schedules/1/entries/2/visit")).isFalse();
         assertThat(AreaManagerFilterAccess.allowed("GET", "/api/schedules/drafts")).isFalse();
         assertThat(AreaManagerFilterAccess.allowed("GET", "/api/employees")).isFalse();
-        assertThat(AreaManagerFilterAccess.allowed("POST", "/api/day-off-requests")).isFalse();
+        // Their own days off, like an employee.
+        assertThat(AreaManagerFilterAccess.allowed("POST", "/api/day-off-requests")).isTrue();
+        assertThat(AreaManagerFilterAccess.allowed("GET", "/api/day-off-requests/window")).isTrue();
+        assertThat(AreaManagerFilterAccess.allowed("POST", "/api/notifications/announce")).isFalse();
         assertThat(AreaManagerFilterAccess.allowed("POST", "/api/stores")).isFalse();
         assertThat(AreaManagerFilterAccess.allowed("GET", "/api/time-clock/day")).isFalse();
     }

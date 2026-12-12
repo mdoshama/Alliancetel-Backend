@@ -47,12 +47,24 @@ public record CurrentUser(
         return isAdmin() || (isManager() && area != null && managedAreaIds.contains(area));
     }
 
+    /**
+     * Uses the app for themselves: their own schedule and their own days off. Employees, Operations people and
+     * Trainers; and Area Managers, who work in a store like an employee (they also look over their area: see
+     * {@link #seesOwnOnly()}).
+     */
     public boolean isEmployee() {
-        // Operations people use the app like employees: their own schedule and days off.
+        return seesOwnOnly() || role == Role.AREA_MANAGER;
+    }
+
+    /**
+     * Sees a week only once it's published, and nothing about how the area is run (who is primary, sub areas, where
+     * a day off came from). Area Managers aren't held to this: they look over the area's schedule.
+     */
+    public boolean seesOwnOnly() {
         return role == Role.EMPLOYEE || role == Role.OPERATIONS || role == Role.TRAINER;
     }
 
-    /** View only: sees their area's schedule and asks its manager for changes (see AreaManagerFilter). */
+    /** Works in a store like an employee, sees their area's schedule and asks its manager for changes (see AreaManagerFilter). */
     public boolean isAreaManager() {
         return role == Role.AREA_MANAGER;
     }

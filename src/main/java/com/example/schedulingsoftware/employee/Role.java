@@ -18,8 +18,9 @@ public enum Role {
      */
     OPERATIONS,
     /**
-     * Area Manager: looks after an area (or one sub area of a big area) without running it. They only view the
-     * schedule there, and send change requests to the area's manager / Market Manager. Never on the schedule.
+     * Area Manager: works in a store like an employee (on the schedule, asks for days off), and also looks after
+     * their area (or one sub area of a big area) without running it: they view the schedule there and send change
+     * requests and drafts to the area's manager / Market Manager.
      */
     AREA_MANAGER,
     /**

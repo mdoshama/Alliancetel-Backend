@@ -32,7 +32,7 @@ public class SubAreaService {
     @Transactional(readOnly = true)
     public List<SubAreaResponse> list(Long areaId) {
         accessPolicy.requireArea(areaId);
-        if (accessPolicy.current().isEmployee()) {
+        if (accessPolicy.current().seesOwnOnly()) {
             return List.of();
         }
         Map<Long, Long> people = employeeRepository.countActiveBySubArea();

@@ -59,8 +59,8 @@ import lombok.RequiredArgsConstructor;
 public class ScheduleService {
 
     /** Managers work the floor too, so they are scheduled alongside employees. */
-    private static final Set<Role> SCHEDULED_ROLES = EnumSet.of(Role.MANAGER, Role.MARKET_MANAGER, Role.EMPLOYEE,
-            Role.OPERATIONS, Role.TRAINER);
+    private static final Set<Role> SCHEDULED_ROLES = EnumSet.of(Role.MANAGER, Role.MARKET_MANAGER, Role.AREA_MANAGER,
+            Role.EMPLOYEE, Role.OPERATIONS, Role.TRAINER);
     /**
      * Schedules start with everyone working, so there is no regular day off to give back when a request is approved:
      * the approved day simply becomes a day off.
@@ -98,7 +98,7 @@ public class ScheduleService {
         CurrentUser user = accessPolicy.current();
         // Employees only see a week once their manager has published it.
         return scheduleRepository.findByAreaIdAndWeekStart(areaId, weekStart)
-                .filter(s -> !user.isEmployee() || s.getStatus() == ScheduleStatus.PUBLISHED)
+                .filter(s -> !user.seesOwnOnly() || s.getStatus() == ScheduleStatus.PUBLISHED)
                 // Once made, the week is the manager's: it's shown exactly as they left it.
                 .map(this::toResponse)
                 // An Area Manager of one sub area sees that part of the week only.
@@ -1718,15 +1718,18 @@ public class ScheduleService {
                 .thenComparing(EmployeeRow::employeeId);
     }
 
-    /** 0 = Market Managers (always on top), 1 = managers, 2 = operations and trainers, 3 = employees, 4 = trainees. */
+    /**
+     * 0 = Market Managers (always on top), 1 = managers, 2 = Area Managers, 3 = operations and trainers,
+     * 4 = employees, 5 = trainees.
+     */
     static int rowGroup(EmployeeRow r) {
-        if (r.role() == Role.MARKET_MANAGER) {
-            return 0;
-        }
-        if (r.role() == Role.MANAGER) {
-            return 1;
-        }
-        return r.role() == Role.OPERATIONS || r.role() == Role.TRAINER ? 2 : r.trainee() ? 4 : 3;
+        return switch (r.role()) {
+            case MARKET_MANAGER -> 0;
+            case MANAGER -> 1;
+            case AREA_MANAGER -> 2;
+            case OPERATIONS, TRAINER -> 3;
+            default -> r.trainee() ? 5 : 4;
+        };
     }
 
     /** Where an approved day off came from, for the label managers and admins see on the schedule. */
@@ -2386,7 +2389,7 @@ public class ScheduleService {
         List<LocalDate> dates = weekDates(schedule);
 
         // Primary / secondary / floater is for managers; employees don't see it.
-        boolean hideStoreRoles = accessPolicy.current().isEmployee();
+        boolean hideStoreRoles = accessPolicy.current().seesOwnOnly();
         // People working all 7 days this week (a manager's decision) are expected to work every day.
         Set<Long> fullWeek = fullWeeks.findForArea(schedule.getArea().getId(), schedule.getWeekStart()).stream()
                 .map(f -> f.getEmployee().getId()).collect(Collectors.toSet());
@@ -2417,7 +2420,7 @@ public class ScheduleService {
 
         // Pending requests, for managers to decide on from the schedule.
         CurrentUser me = accessPolicy.current();
-        List<WeekRequest> requests = me.isEmployee() ? List.of()
+        List<WeekRequest> requests = me.seesOwnOnly() ? List.of()
                 : dayOffRepository.findForArea(schedule.getArea().getId(), DayOffStatus.PENDING,
                         schedule.getWeekStart(), schedule.getWeekEnd()).stream()
                         .filter(r -> r.getEmployee().isActive())
@@ -2437,7 +2440,7 @@ public class ScheduleService {
         Map<String, String> sourceByDay = new HashMap<>();
         for (DayOffRequest r : approvedFor(schedule)) {
             String key = r.getEmployee().getId() + "|" + r.getOffDate();
-            if (!me.isEmployee()) {
+            if (!me.seesOwnOnly()) {
                 // Revoking from the schedule is for the people who manage it; Area Managers only look.
                 if (!me.isAreaManager()) {
                     approvedByDay.put(key, r.getId());
@@ -2447,7 +2450,7 @@ public class ScheduleService {
         }
         // Employees just see "Day off": where it came from (requested, regular, reserved…) and waiting requests are
         // for managers and admins.
-        boolean plainDaysOff = me.isEmployee();
+        boolean plainDaysOff = me.seesOwnOnly();
 
         List<EmployeeRow> rows = byEmployee.values().stream()
                 .map(entries -> {
@@ -2519,7 +2522,7 @@ public class ScheduleService {
         // Operations and Trainers of other areas who visit one of this area's stores this week.
         List<ScheduleDtos.Visitor> visitors = entryRepository
                 .findVisitorsFrom(schedule.getArea().getId(), schedule.getWeekStart(), schedule.getWeekEnd()).stream()
-                .filter(v -> !me.isEmployee() || v.getSchedule().getStatus() == ScheduleStatus.PUBLISHED)
+                .filter(v -> !me.seesOwnOnly() || v.getSchedule().getStatus() == ScheduleStatus.PUBLISHED)
                 .sorted(Comparator.comparing(ScheduleEntry::getWorkDate)
                         .thenComparing(v -> v.getEmployee().getFullName(), String.CASE_INSENSITIVE_ORDER))
                 .map(v -> new ScheduleDtos.Visitor(v.getEmployee().getId(), v.getEmployee().getFullName(),

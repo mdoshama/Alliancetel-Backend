@@ -579,10 +579,9 @@ public class EmployeeService {
                 || request.role() == Role.TRAINER) && request.areaId() == null) {
             throw new BusinessRuleException("Managers, operations, trainers and employees must be assigned to an area.");
         }
-        // An Area Manager only views an area (or one of its sub areas): no store, never on the schedule.
-        boolean viewOnly = request.role() == Role.AREA_MANAGER;
-        if (viewOnly && request.areaId() == null) {
-            throw new BusinessRuleException("Pick the area this Area Manager looks after.");
+        // An Area Manager works in a store of the area they look after, like an employee.
+        if (request.role() == Role.AREA_MANAGER && request.areaId() == null) {
+            throw new BusinessRuleException("Pick the area this Area Manager works in.");
         }
         // A Market Manager has no home area (or store): they manage the areas an admin assigns and aren't scheduled.
         boolean market = request.role() == Role.MARKET_MANAGER;
@@ -600,7 +599,7 @@ public class EmployeeService {
             throw new BusinessRuleException("Pick the area whose schedule shows them.");
         }
         Long areaId = market && !actsAsOps && !marketOnSchedule ? null : request.areaId();
-        Long homeStoreId = (market && !marketOnSchedule) || storeless || viewOnly ? null : request.homeStoreId();
+        Long homeStoreId = (market && !marketOnSchedule) || storeless ? null : request.homeStoreId();
         if (employee.getId() != null && employee.getId().equals(accessPolicy.current().id())
                 && accessPolicy.current().isAdmin()
                 && (request.role() != Role.ADMIN || Boolean.FALSE.equals(request.active()))) {
@@ -671,8 +670,6 @@ public class EmployeeService {
             employee.setOnSchedule(true);
         } else if (market) {
             employee.setOnSchedule(marketOnSchedule);
-        } else if (viewOnly) {
-            employee.setOnSchedule(false);
         } else if (request.role() != Role.MANAGER) {
             employee.setOnSchedule(true);
         } else if (request.onSchedule() != null) {
@@ -690,7 +687,7 @@ public class EmployeeService {
                     employee.getId(), java.time.LocalDate.now(), java.time.LocalDate.now().plusYears(1)).stream()
                     .filter(r -> r.getStatus() == com.example.schedulingsoftware.dayoff.DayOffStatus.PENDING).toList());
         }
-        if ((market && !marketOnSchedule) || storeless || viewOnly) {
+        if ((market && !marketOnSchedule) || storeless) {
             employee.getFloatStores().clear();
         } else if (request.floatStoreIds() != null) {
             java.util.Set<com.example.schedulingsoftware.store.Store> stores = new java.util.HashSet<>();

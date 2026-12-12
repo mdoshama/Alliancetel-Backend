@@ -11,9 +11,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Area Managers only look: their own account (/api/auth), the live-updates stream, reading their area, its stores
- * and its weekly schedule, and their change requests to the area's manager. Everything else is refused, whatever
- * other rules say.
+ * Area Managers work like an employee and look over their area: their own account (/api/auth), the live-updates
+ * stream, their own days off, reading their area, its stores and its weekly schedule, and their change requests to
+ * the area's manager. Everything else is refused, whatever other rules say.
  */
 public class AreaManagerFilter extends OncePerRequestFilter {
 
@@ -23,7 +23,7 @@ public class AreaManagerFilter extends OncePerRequestFilter {
         boolean areaManager = CurrentUser.find().map(CurrentUser::isAreaManager).orElse(false);
         if (areaManager && !allowed(request)) {
             SecurityConfig.writeProblem(response, HttpStatus.FORBIDDEN,
-                    "Area Managers can view the schedule and send change requests.");
+                    "Area Managers view the schedule and send change requests; the manager makes the changes.");
             return;
         }
         chain.doFilter(request, response);
@@ -40,6 +40,10 @@ public class AreaManagerFilter extends OncePerRequestFilter {
         // Asking for a change (and taking the ask back) is the one thing they can write.
         if (path.equals("/api/change-requests") || path.startsWith("/api/change-requests/")) {
             return !path.endsWith("/decide");
+        }
+        // Their own days off, like any employee (deciding on requests is for managers: see SecurityConfig).
+        if (path.equals("/api/day-off-requests") || path.startsWith("/api/day-off-requests/")) {
+            return true;
         }
         boolean read = "GET".equalsIgnoreCase(request.getMethod());
         // The week's schedule itself: not the drafts, day-off requests or past-week access behind it.

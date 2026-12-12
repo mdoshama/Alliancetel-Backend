@@ -35,7 +35,7 @@ public class AreaService {
         Long onlyArea = user.isMarketManager() ? null : accessPolicy.restrictToArea(null);
         // How an area is split is for managers and admins; employees get no sub areas.
         Map<Long, List<AreaDtos.SubAreaRef>> subs = new java.util.HashMap<>();
-        if (!user.isEmployee()) {
+        if (!user.seesOwnOnly()) {
             Map<Long, Long> people = employeeRepository.countActiveBySubArea();
             Map<Long, Long> stores = storeRepository.countActiveBySubArea();
             for (SubArea s : subAreaRepository.findAllByOrderByNameAsc()) {
@@ -107,7 +107,7 @@ public class AreaService {
     }
 
     private AreaResponse toResponse(Area area, long employeeCount) {
-        List<AreaDtos.SubAreaRef> subs = area.getId() == null || accessPolicy.current().isEmployee() ? List.of()
+        List<AreaDtos.SubAreaRef> subs = area.getId() == null || accessPolicy.current().seesOwnOnly() ? List.of()
                 : subAreasOf(area.getId());
         return toResponse(area, employeeCount, subs);
     }

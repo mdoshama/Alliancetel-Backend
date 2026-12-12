@@ -58,7 +58,8 @@ public class NotificationService {
                 .toList();
         List<Employee> people = areaId == null ? employeeRepository.findAll().stream().filter(Employee::isActive).toList()
                 : employeeRepository.findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId,
-                        EnumSet.of(Role.MANAGER, Role.MARKET_MANAGER, Role.EMPLOYEE, Role.OPERATIONS, Role.TRAINER));
+                        EnumSet.of(Role.MANAGER, Role.MARKET_MANAGER, Role.AREA_MANAGER, Role.EMPLOYEE, Role.OPERATIONS,
+                        Role.TRAINER));
         long noPhone = people.stream().filter(e -> e.getRole() != Role.ADMIN && e.getPhone() == null).count();
         long notAgreed = people.stream().filter(e -> e.getRole() != Role.ADMIN && e.getPhone() != null && !e.isWhatsappOptIn())
                 .count();
@@ -86,7 +87,8 @@ public class NotificationService {
         Area area = areaService.getArea(areaId);
         CurrentUser user = accessPolicy.current();
         List<Employee> people = employeeRepository.findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(
-                areaId, EnumSet.of(Role.MANAGER, Role.MARKET_MANAGER, Role.EMPLOYEE, Role.OPERATIONS, Role.TRAINER)).stream()
+                areaId, EnumSet.of(Role.MANAGER, Role.MARKET_MANAGER, Role.AREA_MANAGER, Role.EMPLOYEE, Role.OPERATIONS,
+                        Role.TRAINER)).stream()
                 .filter(e -> !e.getId().equals(user.id()))
                 .toList();
         if (people.isEmpty()) {

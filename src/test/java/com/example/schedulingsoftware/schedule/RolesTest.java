@@ -280,7 +280,7 @@ class RolesTest {
                 List.of(new ItemRequest(ann, annWork.date(), DayType.WORK, otherStore)))))
                 .isInstanceOf(BusinessRuleException.class);
         assertThatThrownBy(() -> changeRequests.create(new CreateRequest(week, null, null,
-                List.of(new ItemRequest(am, annWork.date(), DayType.OFF, null)))))
+                List.of(new ItemRequest(oli, annWork.date(), DayType.OFF, null)))))
                 .isInstanceOf(BusinessRuleException.class);
         // Nothing changed on the schedule by sending it.
         assertThat(row(scheduleService.find(area, week).orElseThrow(), ann).days())
