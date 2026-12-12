@@ -44,6 +44,7 @@ public class SubAreaService {
 
     @Transactional
     public SubAreaResponse create(Long areaId, SubAreaRequest request) {
+        accessPolicy.requireAreaAdmin(areaId);
         Area area = areaRepository.findById(areaId).orElseThrow(() -> new ResourceNotFoundException("Area", areaId));
         String name = InputRules.clean(request.name());
         if (subAreaRepository.existsByAreaIdAndNameIgnoreCase(areaId, name)) {
@@ -54,6 +55,7 @@ public class SubAreaService {
 
     @Transactional
     public SubAreaResponse rename(Long areaId, Long id, SubAreaRequest request) {
+        accessPolicy.requireAreaAdmin(areaId);
         SubArea sub = get(areaId, id);
         String name = InputRules.clean(request.name());
         if (subAreaRepository.existsByAreaIdAndNameIgnoreCaseAndIdNot(areaId, name, id)) {
@@ -67,6 +69,7 @@ public class SubAreaService {
     /** Removes the sub area. Its people become floaters of the area and its stores lose the label; nothing else changes. */
     @Transactional
     public void delete(Long areaId, Long id) {
+        accessPolicy.requireAreaAdmin(areaId);
         get(areaId, id);
         employeeRepository.clearSubArea(id);
         storeRepository.clearSubArea(id);
@@ -80,6 +83,7 @@ public class SubAreaService {
      */
     @Transactional
     public List<SubAreaResponse> assign(Long areaId, AreaDtos.SubAreaAssignRequest request) {
+        accessPolicy.requireAreaAdmin(areaId);
         Area area = areaRepository.findById(areaId).orElseThrow(() -> new ResourceNotFoundException("Area", areaId));
         SubArea target = request.subAreaId() == null || request.subAreaId() == 0L ? null
                 : requireInArea(request.subAreaId(), areaId);

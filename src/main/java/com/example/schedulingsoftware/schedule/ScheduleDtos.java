@@ -253,7 +253,14 @@ public final class ScheduleDtos {
             /** Days still blank (drafts built by hand); 0 means everyone's week is decided. */
             int blankDays,
             /** The area's sub areas, A to Z (managers and admins only); empty when the area isn't split. */
-            List<SubAreaRef> subAreas) {
+            List<SubAreaRef> subAreas,
+            /** Operations and Trainers from other areas visiting one of this area's stores this week, by day. */
+            List<Visitor> visitors) {
+    }
+
+    /** Someone on another area's schedule who visits a store of this area on a day. */
+    public record Visitor(Long employeeId, String employeeName, Role role, String homeAreaName, LocalDate date,
+            Long storeId, String storeName, String storeColor) {
     }
 
     /** Start (or start over) a draft built by hand: EMPTY or DAYS_OFF. */

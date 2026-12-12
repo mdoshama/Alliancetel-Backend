@@ -69,6 +69,22 @@ public class AccessPolicy {
         }
     }
 
+    /** Whether the user runs this area like an admin: an admin, or a Market Manager given the area. */
+    public boolean isAreaAdmin(Long areaId) {
+        CurrentUser user = current();
+        return user.isAdmin() || (user.isMarketManager() && areaId != null && user.manages(areaId));
+    }
+
+    /**
+     * Throws unless the user runs this area like an admin: admins anywhere, Market Managers in the areas they were
+     * given (adding people, stores and sub areas there). A manager of one area doesn't.
+     */
+    public void requireAreaAdmin(Long areaId) {
+        if (!isAreaAdmin(areaId)) {
+            throw new AccessDeniedException("Only an admin or the area's Market Manager can do this.");
+        }
+    }
+
     /** The area a Market Manager is working in, as the app sends it with each request (X-Area-Id), or null. */
     private static Long workingArea() {
         if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()

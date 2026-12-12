@@ -34,6 +34,40 @@ public final class InputRules {
     private InputRules() {
     }
 
+    /**
+     * A person's name as it's shown everywhere: each word starts with a capital ("maria garcia" and "MARIA GARCIA"
+     * become "Maria Garcia"; so do the parts of "anne-marie" and "o'brien"). A name already written in mixed case
+     * ("McDonald", "DeShawn") keeps its inner capitals. Null when blank.
+     */
+    public static String personName(String text) {
+        String name = clean(text);
+        if (name == null) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder(name.length());
+        for (String word : name.split("(?<=[ -])")) {
+            out.append(capitalizeWord(word));
+        }
+        return out.toString();
+    }
+
+    private static String capitalizeWord(String word) {
+        String letters = word.replaceAll("[^\\p{L}]", "");
+        if (letters.isEmpty()) {
+            return word;
+        }
+        // Typed all in small or all in capital letters: only the first letter stays a capital.
+        boolean oneCase = letters.equals(letters.toLowerCase(java.util.Locale.ROOT))
+                || letters.equals(letters.toUpperCase(java.util.Locale.ROOT));
+        String w = oneCase ? word.toLowerCase(java.util.Locale.ROOT) : word;
+        w = w.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + w.substring(1);
+        // O'Brien, D'Angelo: one letter, an apostrophe, then the name.
+        if (w.length() > 2 && (w.charAt(1) == '\'' || w.charAt(1) == '\u2019')) {
+            w = w.substring(0, 2) + w.substring(2, 3).toUpperCase(java.util.Locale.ROOT) + w.substring(3);
+        }
+        return w;
+    }
+
     /** Trimmed text, or null when blank. */
     public static String clean(String text) {
         return text == null || text.isBlank() ? null : text.trim().replaceAll("\\s{2,}", " ");

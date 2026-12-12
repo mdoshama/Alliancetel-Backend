@@ -49,7 +49,12 @@ public record CurrentUser(
 
     public boolean isEmployee() {
         // Operations people use the app like employees: their own schedule and days off.
-        return role == Role.EMPLOYEE || role == Role.OPERATIONS;
+        return role == Role.EMPLOYEE || role == Role.OPERATIONS || role == Role.TRAINER;
+    }
+
+    /** View only: sees their area's schedule and asks its manager for changes (see AreaManagerFilter). */
+    public boolean isAreaManager() {
+        return role == Role.AREA_MANAGER;
     }
 
     public boolean isBackOffice() {

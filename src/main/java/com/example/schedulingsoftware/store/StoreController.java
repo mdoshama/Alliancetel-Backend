@@ -50,6 +50,12 @@ public class StoreController {
         return storeService.closures(areaId);
     }
 
+    /** Every active store, area by area: where Operations and Trainers can be sent to visit. */
+    @GetMapping("/visit-options")
+    public List<StoreService.VisitStore> visitOptions() {
+        return storeService.visitOptions();
+    }
+
     @GetMapping
     public List<StoreResponse> list(@RequestParam(required = false) Long areaId) {
         return storeService.list(areaId);

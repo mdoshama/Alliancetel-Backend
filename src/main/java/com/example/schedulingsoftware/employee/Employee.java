@@ -258,7 +258,8 @@ public class Employee {
     /** Primaries and managers stay at their home store unless a manager moves them by hand. */
     /** Active store staff who work shifts (see {@link #onSchedule}). */
     public boolean worksShifts() {
-        return active && onSchedule && (role == Role.EMPLOYEE || role == Role.OPERATIONS || isManagerRole());
+        return active && onSchedule && (role == Role.EMPLOYEE || role == Role.OPERATIONS || role == Role.TRAINER
+                || isManagerRole());
     }
 
     /**
@@ -266,7 +267,12 @@ public class Employee {
      * Operations. Their days are just Work or Off; they don't count for any store's staffing.
      */
     public boolean isStoreless() {
-        return role == Role.OPERATIONS || (isManagerRole() && operations);
+        return isRoaming() || (isManagerRole() && operations);
+    }
+
+    /** Operations and Trainers: not tied to an area's stores, they can visit any store in any area. */
+    public boolean isRoaming() {
+        return role == Role.OPERATIONS || role == Role.TRAINER;
     }
 
     /** On the schedule and placed at stores: the people the stores' staffing and the day-off planning count. */

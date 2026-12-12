@@ -24,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 public class AuthController {
 
     private final AuthService authService;
+    private final com.example.schedulingsoftware.employee.EmployeeService employeeService;
     private final com.example.schedulingsoftware.notify.ScheduleNotifier notifier;
 
     @PostMapping("/login")
@@ -68,6 +69,15 @@ public class AuthController {
     @PutMapping("/me/profile")
     public Me updateProfile(@Valid @RequestBody AuthDtos.ProfileUpdate body) {
         return authService.updateProfile(body.phone(), body.birthDate());
+    }
+
+    /** Market Managers: go on one of their areas' schedules (optionally at a store), or come off it. */
+    @PutMapping("/me/schedule")
+    public Me ownSchedule(@RequestBody OwnScheduleRequest body) {
+        return employeeService.setOwnSchedule(Boolean.TRUE.equals(body.onSchedule()), body.areaId(), body.homeStoreId());
+    }
+
+    public record OwnScheduleRequest(Boolean onSchedule, Long areaId, Long homeStoreId) {
     }
 
     @GetMapping("/me")

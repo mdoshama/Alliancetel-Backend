@@ -60,7 +60,7 @@ public class ScheduleService {
 
     /** Managers work the floor too, so they are scheduled alongside employees. */
     private static final Set<Role> SCHEDULED_ROLES = EnumSet.of(Role.MANAGER, Role.MARKET_MANAGER, Role.EMPLOYEE,
-            Role.OPERATIONS);
+            Role.OPERATIONS, Role.TRAINER);
     /**
      * Schedules start with everyone working, so there is no regular day off to give back when a request is approved:
      * the approved day simply becomes a day off.
@@ -68,6 +68,7 @@ public class ScheduleService {
     private static final int NO_REGULAR_DAYS_OFF = 0;
 
     private final WeeklyScheduleRepository scheduleRepository;
+    private final ScheduleEntryRepository entryRepository;
     private final EmployeeRepository employeeRepository;
     private final DayOffRequestRepository dayOffRepository;
     private final AreaService areaService;
@@ -98,7 +99,58 @@ public class ScheduleService {
         return scheduleRepository.findByAreaIdAndWeekStart(areaId, weekStart)
                 .filter(s -> !user.isEmployee() || s.getStatus() == ScheduleStatus.PUBLISHED)
                 // Once made, the week is the manager's: it's shown exactly as they left it.
-                .map(this::toResponse);
+                .map(this::toResponse)
+                // An Area Manager of one sub area sees that part of the week only.
+                .map(r -> user.isAreaManager() ? AreaManagerView.narrow(r, subAreaOf(user)) : r);
+    }
+
+    /** One day someone proposes to change on a week's schedule: Off, or Work (at a store, or wherever they'd be). */
+    public record ProposedDay(Long employeeId, LocalDate date, DayType type, Long storeId) {
+    }
+
+    /** What someone has on a day of the week's main schedule ("Off", a store's name, "Work"), or null if not on it. */
+    @Transactional(readOnly = true)
+    public String dayLabel(Long areaId, LocalDate date, Long employeeId) {
+        return scheduleRepository.findByAreaIdAndWeekStart(areaId, DayOffService.weekStart(date))
+                .flatMap(s -> s.getEntries().stream()
+                        .filter(e -> e.getEmployee().getId().equals(employeeId) && e.getWorkDate().equals(date))
+                        .findFirst())
+                .map(e -> e.getType() != DayType.WORK ? "Off"
+                        : e.getStore() != null ? e.getStore().getName()
+                                : e.getVisitStore() != null ? "Visit " + e.getVisitStore().getName() : "Work")
+                .orElse(null);
+    }
+
+    /**
+     * Makes proposed changes on the week's main schedule, as the manager applying them (same rules as changing each
+     * day by hand). All or nothing.
+     */
+    @Transactional
+    public void applyProposed(Long areaId, LocalDate weekStart, List<ProposedDay> days) {
+        accessPolicy.requireManagerOf(areaId);
+        WeeklySchedule schedule = scheduleRepository.findByAreaIdAndWeekStart(areaId, DayOffService.weekStart(weekStart))
+                .orElseThrow(() -> new BusinessRuleException("That week's schedule hasn't been made yet."));
+        if (schedule.getStatus() != ScheduleStatus.DRAFT) {
+            throw new BusinessRuleException("The week is published. Revert it to draft, then apply.");
+        }
+        for (ProposedDay d : days) {
+            ScheduleEntry entry = schedule.getEntries().stream()
+                    .filter(e -> e.getEmployee().getId().equals(d.employeeId()) && e.getWorkDate().equals(d.date()))
+                    .findFirst()
+                    .orElseThrow(() -> new BusinessRuleException("Someone in this draft is no longer on the schedule."));
+            if (entry.getEmployee().isStoreless() && d.type() == DayType.WORK && d.storeId() != null) {
+                // Operations and Trainers have no store: a store on their work day is a visit.
+                updateEntry(schedule.getId(), entry.getId(), DayType.WORK, null);
+                setVisit(schedule.getId(), entry.getId(), d.storeId());
+            } else {
+                updateEntry(schedule.getId(), entry.getId(), d.type(), d.type() == DayType.WORK ? d.storeId() : null);
+            }
+        }
+    }
+
+    /** The sub area an Area Manager looks after; null = the whole area. */
+    private com.example.schedulingsoftware.area.SubArea subAreaOf(CurrentUser user) {
+        return employeeRepository.findById(user.id()).map(Employee::getSubArea).orElse(null);
     }
 
     /**
@@ -337,7 +389,7 @@ public class ScheduleService {
             accessPolicy.requireManagerOf(schedule.getArea().getId());
         }
         if (!person.isStoreless()) {
-            throw new BusinessRuleException("Store visits are for Operations.");
+            throw new BusinessRuleException("Store visits are for Operations and Trainers.");
         }
         if (entry.getType() != DayType.WORK) {
             throw new BusinessRuleException(person.getFirstName() + " isn't working that day.");
@@ -347,9 +399,10 @@ public class ScheduleService {
         } else {
             Store store = storeRepository.findById(storeId)
                     .orElseThrow(() -> new ResourceNotFoundException("Store", storeId));
-            // A store of this schedule's area, or of another area the person manages (Market Managers).
+            // Operations and Trainers go to any store in any area. A manager acting as Operations: a store of this
+            // schedule's area, or of another area they manage (Market Managers).
             Long storeArea = store.getArea().getId();
-            if (!store.isActive() || !(storeArea.equals(schedule.getArea().getId())
+            if (!store.isActive() || !(person.isRoaming() || storeArea.equals(schedule.getArea().getId())
                     || person.managedAreaIds().contains(storeArea))) {
                 throw new BusinessRuleException(store.getName() + " can't be visited from this schedule.");
             }
@@ -1585,12 +1638,15 @@ public class ScheduleService {
                 .thenComparing(EmployeeRow::employeeId);
     }
 
-    /** 0 = managers, 1 = operations, 2 = employees, 3 = trainees. */
+    /** 0 = Market Managers (always on top), 1 = managers, 2 = operations and trainers, 3 = employees, 4 = trainees. */
     static int rowGroup(EmployeeRow r) {
-        if (r.role() == Role.MANAGER || r.role() == Role.MARKET_MANAGER) {
+        if (r.role() == Role.MARKET_MANAGER) {
             return 0;
         }
-        return r.role() == Role.OPERATIONS ? 1 : r.trainee() ? 3 : 2;
+        if (r.role() == Role.MANAGER) {
+            return 1;
+        }
+        return r.role() == Role.OPERATIONS || r.role() == Role.TRAINER ? 2 : r.trainee() ? 4 : 3;
     }
 
     /** Where an approved day off came from, for the label managers and admins see on the schedule. */
@@ -2277,7 +2333,8 @@ public class ScheduleService {
                                 .thenComparing(DayOffRequest::getId))
                         .map(r -> new WeekRequest(r.getId(), r.getEmployee().getId(), r.getEmployee().getFullName(),
                                 r.getOffDate(), r.isEmergency(), r.getReason(),
-                                !me.isEmployee() && !r.getEmployee().getId().equals(me.id()), r.isReserved(),
+                                me.manages(schedule.getArea().getId()) && !r.getEmployee().getId().equals(me.id()),
+                                r.isReserved(),
                                 r.isRegular()))
                         .toList();
         Map<String, WeekRequest> requestByDay = new HashMap<>();
@@ -2288,7 +2345,10 @@ public class ScheduleService {
         for (DayOffRequest r : approvedFor(schedule)) {
             String key = r.getEmployee().getId() + "|" + r.getOffDate();
             if (!me.isEmployee()) {
-                approvedByDay.put(key, r.getId());
+                // Revoking from the schedule is for the people who manage it; Area Managers only look.
+                if (!me.isAreaManager()) {
+                    approvedByDay.put(key, r.getId());
+                }
                 sourceByDay.put(key, offSource(r));
             }
         }
@@ -2361,6 +2421,17 @@ public class ScheduleService {
             }
         }
 
+        // Operations and Trainers of other areas who visit one of this area's stores this week.
+        List<ScheduleDtos.Visitor> visitors = entryRepository
+                .findVisitorsFrom(schedule.getArea().getId(), schedule.getWeekStart(), schedule.getWeekEnd()).stream()
+                .filter(v -> !me.isEmployee() || v.getSchedule().getStatus() == ScheduleStatus.PUBLISHED)
+                .sorted(Comparator.comparing(ScheduleEntry::getWorkDate)
+                        .thenComparing(v -> v.getEmployee().getFullName(), String.CASE_INSENSITIVE_ORDER))
+                .map(v -> new ScheduleDtos.Visitor(v.getEmployee().getId(), v.getEmployee().getFullName(),
+                        v.getEmployee().getRole(), v.getSchedule().getArea().getName(), v.getWorkDate(),
+                        v.getVisitStore().getId(), v.getVisitStore().getName(), v.getVisitStore().getDisplayColor()))
+                .toList();
+
         return new ScheduleResponse(
                 schedule.getId(),
                 schedule.getArea().getId(),
@@ -2386,7 +2457,8 @@ public class ScheduleService {
                         : subAreaRepository.findByAreaIdOrderByNameAsc(schedule.getArea().getId()).stream()
                                 .map(s -> new com.example.schedulingsoftware.schedule.ScheduleDtos.SubAreaRef(
                                         s.getId(), s.getName()))
-                                .toList());
+                                .toList(),
+                visitors);
     }
 
     /**

@@ -29,8 +29,8 @@ public class MarketManagerAreaUpkeep implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         tx.executeWithoutResult(status -> {
             for (Employee e : employees.findByRoleAndAreaIsNotNull(Role.MARKET_MANAGER)) {
-                if (e.isOperations()) {
-                    // Also acts as Operations: the area is where the schedule shows them.
+                if (e.isOperations() || e.isOnSchedule()) {
+                    // Acts as Operations, or chose to work shifts: the area is where the schedule shows them.
                     continue;
                 }
                 e.getManagedAreas().add(e.getArea());

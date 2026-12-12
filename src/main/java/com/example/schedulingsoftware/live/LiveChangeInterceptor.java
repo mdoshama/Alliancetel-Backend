@@ -60,6 +60,9 @@ public class LiveChangeInterceptor implements HandlerInterceptor {
         if (path.startsWith("/api/employees") || path.startsWith("/api/stores") || path.startsWith("/api/areas")) {
             return "people";
         }
+        if (path.startsWith("/api/change-requests")) {
+            return "changes";
+        }
         if (path.startsWith("/api/time-clock")) {
             return "timeclock";
         }

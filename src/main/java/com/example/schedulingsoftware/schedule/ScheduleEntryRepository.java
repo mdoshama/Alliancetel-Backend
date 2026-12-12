@@ -30,6 +30,15 @@ public interface ScheduleEntryRepository extends JpaRepository<ScheduleEntry, Lo
     List<ScheduleEntry> findPublishedShifts(@Param("areaId") Long areaId, @Param("from") LocalDate from,
             @Param("to") LocalDate to);
 
+    /** Work days on other areas' week schedules with a visit to one of this area's stores (Operations, Trainers). */
+    @Query("select e from ScheduleEntry e join fetch e.employee join fetch e.schedule s join fetch s.area "
+            + "join fetch e.visitStore v where v.area.id = :areaId and s.area.id <> :areaId "
+            + "and e.workDate between :from and :to "
+            + "and e.type = com.example.schedulingsoftware.schedule.DayType.WORK "
+            + "and s.kind = com.example.schedulingsoftware.schedule.ScheduleKind.MAIN")
+    List<ScheduleEntry> findVisitorsFrom(@Param("areaId") Long areaId, @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
     /** Everyone's day (work or off) on published schedules for one date; all areas when {@code areaId} is null. */
     @Query("select e from ScheduleEntry e join fetch e.employee join fetch e.schedule s left join fetch e.store "
             + "where e.workDate = :date and (:areaId is null or s.area.id = :areaId) "

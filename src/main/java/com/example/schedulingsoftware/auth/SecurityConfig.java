@@ -75,12 +75,16 @@ public class SecurityConfig {
 
                         // Areas and employees are maintained by admins; managers can look at their own team.
                         .requestMatchers(HttpMethod.GET, "/api/areas/**").authenticated()
+                        // Market Managers run their areas like an admin: sub areas, stores and people there (each
+                        // service checks the area). Areas themselves stay with admins.
+                        .requestMatchers("/api/areas/*/sub-areas", "/api/areas/*/sub-areas/**")
+                        .hasAnyRole(ADMIN, MARKET_MANAGER)
                         .requestMatchers("/api/areas/**").hasRole(ADMIN)
                         // Holiday closures: managers close their own area's stores on a date (checked in StoreService).
                         .requestMatchers("/api/stores/closures", "/api/stores/closures/**")
                         .hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
                         .requestMatchers(HttpMethod.GET, "/api/stores/**").authenticated()
-                        .requestMatchers("/api/stores/**").hasRole(ADMIN)
+                        .requestMatchers("/api/stores/**").hasAnyRole(ADMIN, MARKET_MANAGER)
                         .requestMatchers(HttpMethod.GET, "/api/employees/**").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
                         // Managers rotate their own staff between stores.
                         .requestMatchers(HttpMethod.PATCH, "/api/employees/*/home-store").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
@@ -88,6 +92,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/employees/*/work-days").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
                         // Managers edit the employees in their area (no adding, deactivating or role changes: see EmployeeService).
                         .requestMatchers(HttpMethod.PUT, "/api/employees/*").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
+                        // Market Managers add people to their areas and reset passwords; removing someone is for admins.
+                        .requestMatchers(HttpMethod.POST, "/api/employees", "/api/employees/*/reset-password")
+                        .hasAnyRole(ADMIN, MARKET_MANAGER)
                         .requestMatchers("/api/employees/**").hasRole(ADMIN)
 
                         // Everyone can request days off; only managers and admins decide on them.
@@ -107,6 +114,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/schedules/*/entries/*/visit").authenticated()
                         .requestMatchers("/api/schedules/**").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
 
+                        // Change requests: Area Managers ask, the area's managers and admins answer (checked in
+                        // ChangeRequestService).
+                        .requestMatchers("/api/change-requests", "/api/change-requests/**").authenticated()
+
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((req, res, e) ->
@@ -116,7 +127,8 @@ public class SecurityConfig {
                 .addFilterBefore(new JwtAuthenticationFilter(jwtService, employeeRepository, revokedTokenRepository),
                         UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(new PasswordChangeRequiredFilter(), JwtAuthenticationFilter.class)
-                .addFilterAfter(new BackOfficeFilter(), PasswordChangeRequiredFilter.class);
+                .addFilterAfter(new BackOfficeFilter(), PasswordChangeRequiredFilter.class)
+                .addFilterAfter(new AreaManagerFilter(), BackOfficeFilter.class);
         return http.build();
     }
 

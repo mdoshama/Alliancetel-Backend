@@ -52,6 +52,10 @@ public class PastWeekLock {
         if (user == null || user.isAdmin() || !passed(anyDayInWeek)) {
             return;
         }
+        // A Market Manager runs their areas like an admin: past weeks there are theirs to change.
+        if (user.isMarketManager() && user.manages(areaId)) {
+            return;
+        }
         LocalDate monday = DayOffService.weekStart(anyDayInWeek);
         if (openAccess(areaId, monday) == null) {
             throw new BusinessRuleException("Past week, locked. Ask an admin for access.");
@@ -67,7 +71,7 @@ public class PastWeekLock {
         if (!passed) {
             return new WeekStatus(false, false, null);
         }
-        boolean admin = accessPolicy.current().isAdmin();
+        boolean admin = accessPolicy.isAreaAdmin(areaId);
         PastWeekAccess latest = repository.findByAreaIdAndWeekStartOrderByRequestedAtDesc(areaId, monday).stream()
                 .findFirst().orElse(null);
         boolean locked = !admin && openAccess(areaId, monday) == null;
@@ -79,8 +83,8 @@ public class PastWeekLock {
     public AccessView request(Long areaId, LocalDate anyDayInWeek, String reason) {
         var user = accessPolicy.current();
         accessPolicy.requireManagerOf(areaId);
-        if (user.isAdmin()) {
-            throw new BusinessRuleException("Admins can change any week; there's nothing to ask for.");
+        if (accessPolicy.isAreaAdmin(areaId)) {
+            throw new BusinessRuleException("You can change any week here; there's nothing to ask for.");
         }
         LocalDate monday = DayOffService.weekStart(anyDayInWeek);
         if (!passed(monday)) {

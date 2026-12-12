@@ -184,6 +184,7 @@ public class EmployeeService {
         if (phone != null && employeeRepository.existsByPhone(phone)) {
             throw new BusinessRuleException("That phone number is already used.");
         }
+        requireCanCreate(request);
         Employee employee = new Employee();
         apply(employee, request, code, email);
         String temporary = PasswordPolicy.generateTemporary();
@@ -234,6 +235,10 @@ public class EmployeeService {
         if (by.isAdmin()) {
             return;
         }
+        if (by.isMarketManager()) {
+            requireMarketManagerCanEdit(by, employee, request);
+            return;
+        }
         if (employee.getId().equals(by.id())) {
             throw new BusinessRuleException("Update your own details on your profile page.");
         }
@@ -249,6 +254,122 @@ public class EmployeeService {
         if (request.active() != null && request.active() != employee.isActive()) {
             throw new BusinessRuleException("Only an admin can deactivate or reactivate someone.");
         }
+    }
+
+    /** Roles a Market Manager can give in their areas: everything below their own. */
+    private static final java.util.Set<Role> MARKET_MANAGER_GIVES = java.util.EnumSet.of(Role.MANAGER,
+            Role.AREA_MANAGER, Role.TRAINER, Role.OPERATIONS, Role.EMPLOYEE);
+
+    /** Admins add anyone. Market Managers add people (up to Manager) to the areas they were given. */
+    private void requireCanCreate(EmployeeRequest request) {
+        var by = accessPolicy.current();
+        if (by.isAdmin()) {
+            return;
+        }
+        if (!by.isMarketManager()) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Only an admin or a Market Manager can add people.");
+        }
+        if (!MARKET_MANAGER_GIVES.contains(request.role())) {
+            throw new BusinessRuleException("Only an admin can add admins, Market Managers and back office staff.");
+        }
+        if (request.areaId() == null || !by.manages(request.areaId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "You can only add people to the areas you manage.");
+        }
+    }
+
+    /**
+     * A Market Manager runs their areas like an admin, except removing people: they edit anyone there up to Manager
+     * (role changes included), and themselves as long as they stay a Market Manager (e.g. to go on the schedule).
+     * Not admins, other Market Managers or back office; no move out of their areas; no deactivating or reactivating.
+     */
+    private void requireMarketManagerCanEdit(com.example.schedulingsoftware.auth.CurrentUser by, Employee employee,
+            EmployeeRequest request) {
+        if (request.active() != null && request.active() != employee.isActive()) {
+            throw new BusinessRuleException("Only an admin can deactivate or reactivate someone.");
+        }
+        if (employee.getId().equals(by.id())) {
+            if (request.role() != Role.MARKET_MANAGER) {
+                throw new BusinessRuleException("Only an admin can change your role.");
+            }
+            // Their own name, NTID and email are kept by admins (as on the profile page).
+            String mail = request.email() == null ? "" : request.email().trim();
+            if (!employee.getEmployeeCode().equalsIgnoreCase(request.employeeCode().trim())
+                    || !employee.getFirstName().equalsIgnoreCase(String.valueOf(InputRules.clean(request.firstName())))
+                    || !employee.getLastName().equalsIgnoreCase(String.valueOf(InputRules.clean(request.lastName())))
+                    || !mail.equalsIgnoreCase(employee.getEmail() == null ? "" : employee.getEmail())) {
+                throw new BusinessRuleException("Only an admin can change your name, NTID or email.");
+            }
+            if (request.areaId() != null && !by.manages(request.areaId())
+                    && !employee.getManagedAreas().stream().anyMatch(a -> a.getId().equals(request.areaId()))) {
+                throw new BusinessRuleException("Pick one of the areas you manage.");
+            }
+            return;
+        }
+        if (!MARKET_MANAGER_GIVES.contains(employee.getRole())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Only an admin can edit admins, Market Managers and back office staff.");
+        }
+        if (!MARKET_MANAGER_GIVES.contains(request.role())) {
+            throw new BusinessRuleException("Only an admin can make someone an admin, Market Manager or back office.");
+        }
+        Long current = employee.getArea() == null ? null : employee.getArea().getId();
+        if (current == null || !by.manages(current) || request.areaId() == null || !by.manages(request.areaId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "You can only edit people in the areas you manage.");
+        }
+    }
+
+    /**
+     * A Market Manager chooses for themselves whether they work shifts. On: they're on one of their areas' schedules
+     * like a manager, at the store picked (or wherever they're placed). Off: no home area or store; they keep
+     * managing that area.
+     */
+    @Transactional
+    public com.example.schedulingsoftware.auth.AuthDtos.Me setOwnSchedule(boolean onSchedule, Long areaId,
+            Long homeStoreId) {
+        var by = accessPolicy.current();
+        Employee me = getEmployee(by.id());
+        if (me.getRole() != Role.MARKET_MANAGER) {
+            throw new org.springframework.security.access.AccessDeniedException("This is for Market Managers.");
+        }
+        if (me.isOperations()) {
+            throw new BusinessRuleException("You're on the schedule as Operations already. Ask an admin to change it.");
+        }
+        if (onSchedule) {
+            if (areaId == null || !by.manages(areaId)) {
+                throw new BusinessRuleException("Pick one of the areas you manage.");
+            }
+            if (me.getArea() != null && !me.getArea().getId().equals(areaId)) {
+                // Moving to another of their areas: they keep managing the one they leave.
+                me.getManagedAreas().add(me.getArea());
+                me.getFloatStores().clear();
+            }
+            me.setArea(areaService.getArea(areaId));
+            me.getManagedAreas().removeIf(a -> a.getId().equals(areaId));
+            me.setHomeStore(homeStoreId == null ? null : storeService.requireAssignable(homeStoreId, areaId));
+            if (me.getHomeStore() == null) {
+                me.setPrimaryAtStore(false);
+            }
+            if (me.getSubArea() != null && !areaId.equals(me.getSubArea().getArea().getId())) {
+                me.setSubArea(null);
+            }
+            me.setOnSchedule(true);
+        } else {
+            if (me.getArea() != null) {
+                me.getManagedAreas().add(me.getArea());
+            }
+            me.setArea(null);
+            me.setSubArea(null);
+            me.setHomeStore(null);
+            me.setPrimaryAtStore(false);
+            me.getFloatStores().clear();
+            me.setOnSchedule(false);
+        }
+        employeeRepository.flush();
+        log.info("Market Manager {} is now {} the schedule", me.getEmployeeCode(), onSchedule ? "on" : "off");
+        return com.example.schedulingsoftware.auth.AuthDtos.Me.from(me);
     }
 
     /** Employees are deactivated rather than deleted so their schedule history stays intact. */
@@ -397,6 +518,16 @@ public class EmployeeService {
     public CredentialsResponse resetPassword(Long id, boolean textLink) {
         Employee employee = getEmployee(id);
         requireNotDeleted(employee);
+        var by = accessPolicy.current();
+        if (!by.isAdmin()) {
+            // Market Managers: people up to Manager in their areas.
+            Long area = employee.getArea() == null ? null : employee.getArea().getId();
+            if (!by.isMarketManager() || area == null || !by.manages(area)
+                    || !MARKET_MANAGER_GIVES.contains(employee.getRole())) {
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "Only an admin can reset this person's password.");
+            }
+        }
         if (!employee.isActive()) {
             throw new BusinessRuleException(employee.getFullName() + " is inactive. Reactivate them first.");
         }
@@ -444,23 +575,34 @@ public class EmployeeService {
         // shouldn't fail because of that).
         boolean alreadyPrimaryHere = employee.getId() != null && employee.isActive() && employee.isPrimaryAtStore()
                 && employee.getHomeStore() != null && employee.getHomeStore().getId().equals(request.homeStoreId());
-        if ((request.role() == Role.MANAGER || request.role() == Role.EMPLOYEE || request.role() == Role.OPERATIONS)
-                && request.areaId() == null) {
-            throw new BusinessRuleException("Managers, operations and employees must be assigned to an area.");
+        if ((request.role() == Role.MANAGER || request.role() == Role.EMPLOYEE || request.role() == Role.OPERATIONS
+                || request.role() == Role.TRAINER) && request.areaId() == null) {
+            throw new BusinessRuleException("Managers, operations, trainers and employees must be assigned to an area.");
+        }
+        // An Area Manager only views an area (or one of its sub areas): no store, never on the schedule.
+        boolean viewOnly = request.role() == Role.AREA_MANAGER;
+        if (viewOnly && request.areaId() == null) {
+            throw new BusinessRuleException("Pick the area this Area Manager looks after.");
         }
         // A Market Manager has no home area (or store): they manage the areas an admin assigns and aren't scheduled.
         boolean market = request.role() == Role.MARKET_MANAGER;
         // A manager or Market Manager can also act as Operations: on the schedule as Work or Off, with no store.
         boolean actsAsOps = (request.role() == Role.MANAGER || market)
                 && (request.operations() != null ? request.operations() : employee.isOperations());
-        boolean storeless = request.role() == Role.OPERATIONS || actsAsOps;
-        if (market && actsAsOps && request.areaId() == null) {
-            // Schedules are made per area, so a Market Manager acting as Operations is shown on one of them.
+        boolean storeless = request.role() == Role.OPERATIONS || request.role() == Role.TRAINER || actsAsOps;
+        // A Market Manager can choose to work shifts: then they're on one area's schedule like a manager, at any of
+        // its stores. Otherwise they have no home area or store.
+        boolean marketOnSchedule = market && !actsAsOps
+                && (request.onSchedule() != null ? request.onSchedule()
+                        : employee.isOnSchedule() && employee.getArea() != null);
+        if (market && (actsAsOps || marketOnSchedule) && request.areaId() == null) {
+            // Schedules are made per area, so a Market Manager on the schedule is shown on one of them.
             throw new BusinessRuleException("Pick the area whose schedule shows them.");
         }
-        Long areaId = market && !actsAsOps ? null : request.areaId();
-        Long homeStoreId = market || storeless ? null : request.homeStoreId();
+        Long areaId = market && !actsAsOps && !marketOnSchedule ? null : request.areaId();
+        Long homeStoreId = (market && !marketOnSchedule) || storeless || viewOnly ? null : request.homeStoreId();
         if (employee.getId() != null && employee.getId().equals(accessPolicy.current().id())
+                && accessPolicy.current().isAdmin()
                 && (request.role() != Role.ADMIN || Boolean.FALSE.equals(request.active()))) {
             throw new BusinessRuleException("You cannot remove your own admin access.");
         }
@@ -471,8 +613,9 @@ public class EmployeeService {
                         employee.getPhone()))
                 || (Boolean.FALSE.equals(request.active()) && employee.isActive()));
         employee.setEmployeeCode(code);
-        employee.setFirstName(InputRules.clean(request.firstName()));
-        employee.setLastName(InputRules.clean(request.lastName()));
+        // Names always start with a capital, however they were typed.
+        employee.setFirstName(InputRules.personName(request.firstName()));
+        employee.setLastName(InputRules.personName(request.lastName()));
         employee.setEmail(email);
         String phone = PhoneNumbers.normalize(request.phone());
         if (!java.util.Objects.equals(phone, employee.getPhone())) {
@@ -484,7 +627,7 @@ public class EmployeeService {
             var by = accessPolicy.current();
             if (request.smsOptIn()) {
                 // Texting needs the person's agreement: an admin records that they gave it.
-                if (!by.isAdmin()) {
+                if (!by.isAdmin() && !by.isMarketManager()) {
                     throw new BusinessRuleException("Only an admin can turn on texts.");
                 }
                 if (phone == null) {
@@ -527,6 +670,8 @@ public class EmployeeService {
             // Operations (and managers acting as Operations) are always on the schedule.
             employee.setOnSchedule(true);
         } else if (market) {
+            employee.setOnSchedule(marketOnSchedule);
+        } else if (viewOnly) {
             employee.setOnSchedule(false);
         } else if (request.role() != Role.MANAGER) {
             employee.setOnSchedule(true);
@@ -545,7 +690,7 @@ public class EmployeeService {
                     employee.getId(), java.time.LocalDate.now(), java.time.LocalDate.now().plusYears(1)).stream()
                     .filter(r -> r.getStatus() == com.example.schedulingsoftware.dayoff.DayOffStatus.PENDING).toList());
         }
-        if (market || storeless) {
+        if ((market && !marketOnSchedule) || storeless || viewOnly) {
             employee.getFloatStores().clear();
         } else if (request.floatStoreIds() != null) {
             java.util.Set<com.example.schedulingsoftware.store.Store> stores = new java.util.HashSet<>();

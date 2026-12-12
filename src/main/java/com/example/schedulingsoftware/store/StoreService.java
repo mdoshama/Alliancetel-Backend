@@ -47,6 +47,22 @@ public class StoreService {
         }
     }
 
+    /** A store someone can visit: its name and area only. */
+    public record VisitStore(Long id, String name, Long areaId, String areaName, String color) {
+    }
+
+    /** Every active store of every active area (names only), area by area: Operations and Trainers go anywhere. */
+    @Transactional(readOnly = true)
+    public List<VisitStore> visitOptions() {
+        return storeRepository.findAllByOrderByNameAsc().stream()
+                .filter(s -> s.isActive() && s.getArea().isActive())
+                .map(s -> new VisitStore(s.getId(), s.getName(), s.getArea().getId(), s.getArea().getName(),
+                        s.getDisplayColor()))
+                .sorted(java.util.Comparator.comparing(VisitStore::areaName, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(VisitStore::name, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
     /** Admins see every store (optionally one area); managers and employees see their own area's stores. */
     @Transactional(readOnly = true)
     public List<StoreResponse> list(Long requestedAreaId) {
@@ -60,6 +76,7 @@ public class StoreService {
 
     @Transactional
     public StoreResponse create(StoreRequest request) {
+        accessPolicy.requireAreaAdmin(request.areaId());
         Area area = areaService.getArea(request.areaId());
         String name = InputRules.clean(request.name());
         if (storeRepository.existsByAreaIdAndNameIgnoreCase(area.getId(), name)) {
@@ -86,6 +103,9 @@ public class StoreService {
     @Transactional
     public StoreResponse update(Long id, StoreRequest request) {
         Store store = getStore(id);
+        // Both where it is and where it's going: a Market Manager can't take or give a store across areas they don't run.
+        accessPolicy.requireAreaAdmin(store.getArea().getId());
+        accessPolicy.requireAreaAdmin(request.areaId());
         Area area = areaService.getArea(request.areaId());
         String name = InputRules.clean(request.name());
         if (storeRepository.existsByAreaIdAndNameIgnoreCaseAndIdNot(area.getId(), name, id)) {
@@ -123,6 +143,7 @@ public class StoreService {
     @Transactional
     public void delete(Long id) {
         Store store = getStore(id);
+        accessPolicy.requireAreaAdmin(store.getArea().getId());
         if (employeeRepository.existsByHomeStoreId(id) || entryRepository.existsByStoreId(id)) {
             throw new BusinessRuleException(store.getName()
                     + " has employees or schedule history. Deactivate it instead of deleting.");
