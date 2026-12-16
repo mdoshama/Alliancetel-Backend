@@ -245,6 +245,13 @@ public class DayOffService {
         if (!employee.worksShifts()) {
             throw new BusinessRuleException(employee.getFullName() + " isn't on the schedule.");
         }
+        // A day every store is closed (a holiday) is off for everyone: there's nothing to ask for.
+        for (LocalDate date : request.dates()) {
+            if (reservations.closedDay(areaOf(employee), date)) {
+                throw new BusinessRuleException("The stores are closed on " + dayName(date) + ", " + shortDate(date)
+                        + ": everyone is off that day. Pick another day.");
+            }
+        }
         LocalDate today = LocalDate.now();
         TreeSet<LocalDate> dates = new TreeSet<>(request.dates());
         boolean emergency = Boolean.TRUE.equals(request.emergency());
@@ -347,8 +354,8 @@ public class DayOffService {
             requestedPerWeek.merge(weekStart(date), 1, Integer::sum);
         }
         if (!emergency && !override) {
-            int limit = normalDaysOffPerWeek(employee);
             requestedPerWeek.forEach((monday, count) -> {
+                int limit = normalDaysOffPerWeek(employee, monday);
                 long existing = usedNormalDays(employee, monday);
                 if (existing + count > limit) {
                     throw new BusinessRuleException("Only " + limit + " day" + (limit == 1 ? "" : "s") + " off a week. For more, send an emergency.");
@@ -532,7 +539,7 @@ public class DayOffService {
             r.setOffDate(item.date());
             r.setReason("Day off given by your manager");
             repository.save(r);
-            int perWeek = Math.max(1, 7 - e.getWorkDaysPerWeek());
+            int perWeek = Math.max(1, reservations.usualDaysOff(e, item.date()));
             result.add(approve(r.getId(), perWeek > 1
                     ? "You take " + perWeek + " days off a week, so your manager picked this one for you."
                     : "No day-off request came in, so your manager picked this day for you."));
@@ -564,7 +571,20 @@ public class DayOffService {
                 areaOwn ? area.getRequestPortalChangedAt() : setting.getChangedAt(), reservations.isEnabled(),
                 until, until == null ? null : area.getRequestsOpenedBy(), lastSelfServiceDate(until),
                 publishedWeeks(areaId, weekStart(portal.today()).plusWeeks(8)), areaOwn,
-                area == null || user.isAdmin() ? null : area.getId());
+                area == null || user.isAdmin() ? null : area.getId(), closedDatesAhead(areaId));
+    }
+
+    /** Days every store of the area is closed, from this week through the next eight. */
+    private List<LocalDate> closedDatesAhead(Long areaId) {
+        if (areaId == null) {
+            return List.of();
+        }
+        List<LocalDate> closed = new ArrayList<>();
+        LocalDate monday = weekStart(portal.today());
+        for (int i = 0; i <= 8; i++) {
+            closed.addAll(reservations.closedDates(areaId, monday.plusWeeks(i)));
+        }
+        return closed;
     }
 
     /** Admins: opens or closes the request portal for the whole company, or puts it back on the Friday cycle. */
@@ -709,8 +729,14 @@ public class DayOffService {
      * Days off a normal request can get in one week: their usual days off (1 for a 6-day worker, 2 for a 5-day
      * worker), never more than the configured weekly maximum. Anything beyond needs an emergency request.
      */
-    private int normalDaysOffPerWeek(Employee employee) {
-        return Math.max(1, Math.min(maxPerWeek, 7 - employee.getWorkDaysPerWeek()));
+    private int normalDaysOffPerWeek(Employee employee, LocalDate anyDayInWeek) {
+        int usual = 7 - employee.getWorkDaysPerWeek();
+        // A day every store is closed that week (a holiday) is one of their days off already.
+        int afterHolidays = reservations.usualDaysOff(employee, anyDayInWeek);
+        if (afterHolidays < usual) {
+            return Math.max(0, Math.min(maxPerWeek, afterHolidays));
+        }
+        return Math.max(1, Math.min(maxPerWeek, usual));
     }
 
     /** How many weeks past the current one people asking for themselves can request days off. */
@@ -772,7 +798,7 @@ public class DayOffService {
                 have++;
             }
         }
-        return have >= normalDaysOffPerWeek(employee);
+        return have >= normalDaysOffPerWeek(employee, monday);
     }
 
     /**
@@ -927,7 +953,7 @@ public class DayOffService {
         List<Extra> out = new ArrayList<>();
         byPersonWeek.forEach((key, list) -> {
             Employee e = list.getFirst().getEmployee();
-            int usual = Math.max(0, 7 - e.getWorkDaysPerWeek());
+            int usual = reservations.usualDaysOff(e, list.getFirst().getOffDate());
             // Real days off: approved ones, and days they asked for themselves. A day the system only planned and
             // nobody approved yet is a placeholder (it goes once their own day is approved), not a second day off.
             List<DayOffRequest> real = list.stream()
@@ -978,7 +1004,7 @@ public class DayOffService {
             return false;
         }
         LocalDate monday = weekStart(date);
-        if (usedNormalDays(employee, monday) >= normalDaysOffPerWeek(employee)) {
+        if (usedNormalDays(employee, monday) >= normalDaysOffPerWeek(employee, monday)) {
             return false;
         }
         boolean taken = takenDays(employee, date, date).stream().anyMatch(t -> t.date().equals(date));
@@ -993,7 +1019,7 @@ public class DayOffService {
         if (from.isAfter(sunday)) {
             return null;
         }
-        if (usedNormalDays(employee, monday) >= normalDaysOffPerWeek(employee)) {
+        if (usedNormalDays(employee, monday) >= normalDaysOffPerWeek(employee, monday)) {
             return null;
         }
         java.util.Set<LocalDate> taken = new java.util.HashSet<>();

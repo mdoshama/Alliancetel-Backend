@@ -159,10 +159,12 @@ public class WeekRequests {
         int needed = 0;
         int available = 0;
         int toGive = 0;
+        int closedDays = closedDates(areaId, week).size();
         for (Employee e : coverage.staff()) {
             int days = full.contains(e.getId()) ? 7 : e.getWorkDaysPerWeek();
-            available += Math.min(7, Math.max(0, days));
-            toGive += Math.max(0, 7 - days);
+            // A day every store is closed is nobody's work day, and it is one of their days off.
+            available += Math.min(7 - closedDays, Math.max(0, days));
+            toGive += Math.max(0, 7 - days - closedDays);
         }
         List<DayCapacity> days = new ArrayList<>();
         for (LocalDate d : week.datesUntil(week.plusDays(7)).toList()) {
@@ -292,7 +294,9 @@ public class WeekRequests {
     @Transactional(readOnly = true)
     public List<Suggestion> suggestFor(Long areaId, LocalDate anyDayInWeek) {
         LocalDate week = DayOffService.weekStart(anyDayInWeek);
-        List<LocalDate> dates = week.datesUntil(week.plusDays(7)).toList();
+        // A day every store is closed is never picked as someone's day off: they're off then anyway.
+        Set<LocalDate> closed = closedDates(areaId, week);
+        List<LocalDate> dates = week.datesUntil(week.plusDays(7)).filter(d -> !closed.contains(d)).toList();
         List<Employee> staff = staff(areaId);
         List<DayOffRequest> requests = requests(areaId, week);
         Coverage coverage = Coverage.of(storeRepository.findByAreaIdOrderByNameAsc(areaId), staff);
@@ -338,7 +342,7 @@ public class WeekRequests {
         }
         List<Employee> ordered = staff.stream()
                 .filter(WeekRequests::needsDayOff)
-                .filter(e -> statuses.get(e.getId()).stillNeeded() > 0)
+                .filter(e -> statuses.containsKey(e.getId()) && statuses.get(e.getId()).stillNeeded() > 0)
                 .sorted(Comparator.comparing((Employee e) -> freeDays.get(e.getId()))
                         .thenComparing(e -> !e.isPrimaryAtStore())
                         .thenComparing(Employee::getLastName)
@@ -414,11 +418,14 @@ public class WeekRequests {
         return people(staff(areaId), requests(areaId, week), fullWeekIds(areaId, week), week);
     }
 
-    private static List<PersonStatus> people(List<Employee> staff, List<DayOffRequest> requests, Set<Long> fullWeek,
+    private List<PersonStatus> people(List<Employee> staff, List<DayOffRequest> requests, Set<Long> fullWeek,
             LocalDate week) {
         Map<Long, List<DayOffRequest>> byPerson = requests.stream()
                 .collect(Collectors.groupingBy(r -> r.getEmployee().getId()));
-        return staff.stream().filter(WeekRequests::needsDayOff).map(e -> {
+        // In a week with a holiday, someone whose only day off is the holiday itself (a 6-day worker) has nothing
+        // to ask for: they aren't waited for, and the system picks nothing for them.
+        return staff.stream().filter(WeekRequests::needsDayOff)
+                .filter(e -> usualDaysOff(e, week) > 0 || byPerson.containsKey(e.getId())).map(e -> {
             List<DayOffRequest> all = byPerson.getOrDefault(e.getId(), List.of());
             // A regular day off counts as their own choice (a manager set it with them); only days the system
             // picked mean they haven't chosen yet.
@@ -456,7 +463,7 @@ public class WeekRequests {
             // turned down, a day is held for them again).
             return new PersonStatus(e.getId(), e.getFullName(),
                     e.getHomeStore() == null ? null : e.getHomeStore().getName(), state, dates,
-                    Math.max(0, 7 - e.getWorkDaysPerWeek()), dates.size(), e.getPhone());
+                    usualDaysOff(e, week), dates.size(), e.getPhone());
         }).toList();
     }
 
@@ -465,19 +472,54 @@ public class WeekRequests {
      * up to their usual number of days off, less the days they asked for themselves (those replace the regular day;
      * an emergency doesn't) and days already held for them. A day with any request, even one turned down, is skipped.
      */
-    static List<LocalDate> plannedRegular(Employee e, LocalDate week, List<DayOffRequest> theirs) {
+    List<LocalDate> plannedRegular(Employee e, LocalDate week, List<DayOffRequest> theirs) {
         if (e.getRegularDaysOff() == null || e.getRegularDaysOff().isEmpty()) {
             return List.of();
         }
-        long taken = theirs.stream().filter(r -> r.getStatus() != DayOffStatus.REJECTED && !r.isEmergency()).count();
-        long room = Math.max(0, 7 - e.getWorkDaysPerWeek()) - taken;
+        // A holiday takes one of their days off; a regular day that falls on it is simply the holiday.
+        Set<LocalDate> closed = e.getArea() == null ? Set.of() : closedDates(e.getArea().getId(), week);
+        long taken = theirs.stream().filter(r -> r.getStatus() != DayOffStatus.REJECTED && !r.isEmergency()
+                && !closed.contains(r.getOffDate())).count();
+        long room = Math.max(0, 7 - e.getWorkDaysPerWeek() - closed.size()) - taken;
         if (room <= 0) {
             return List.of();
         }
         Set<LocalDate> asked = theirs.stream().map(DayOffRequest::getOffDate).collect(Collectors.toSet());
         return week.datesUntil(week.plusDays(7))
-                .filter(d -> e.getRegularDaysOff().contains(d.getDayOfWeek()) && !asked.contains(d))
+                .filter(d -> e.getRegularDaysOff().contains(d.getDayOfWeek()) && !asked.contains(d) && !closed.contains(d))
                 .limit(room).toList();
+    }
+
+    // ---------- Holidays: a day every store is closed is a day off for everyone, and counts as one ----------
+
+    /**
+     * The days of the week on which none of the area's stores is open (a holiday such as Christmas, or a day every
+     * store is closed anyway). Everyone is off then.
+     */
+    @Transactional(readOnly = true)
+    public Set<LocalDate> closedDates(Long areaId, LocalDate anyDayInWeek) {
+        if (areaId == null) {
+            return Set.of();
+        }
+        List<Store> stores = storeRepository.findByAreaIdOrderByNameAsc(areaId).stream().filter(Store::isActive).toList();
+        if (stores.isEmpty()) {
+            return Set.of();
+        }
+        LocalDate week = DayOffService.weekStart(anyDayInWeek);
+        return week.datesUntil(week.plusDays(7))
+                .filter(d -> stores.stream().noneMatch(st -> st.isOpenOn(d)))
+                .collect(Collectors.toCollection(java.util.TreeSet::new));
+    }
+
+    /**
+     * How many days off someone gets in that week besides the days the stores are closed: their usual number (1 for
+     * a 6-day worker, 2 for a 5-day worker) less the closed days, because a holiday is one of their days off. So a
+     * 5-day worker still works 5 days in a week with one holiday, and gets one more day off, not two.
+     */
+    @Transactional(readOnly = true)
+    public int usualDaysOff(Employee e, LocalDate anyDayInWeek) {
+        int closed = e.getArea() == null ? 0 : closedDates(e.getArea().getId(), anyDayInWeek).size();
+        return Math.max(0, 7 - e.getWorkDaysPerWeek() - closed);
     }
 
     /** Someone who works every day of the week has no day off to ask for. */

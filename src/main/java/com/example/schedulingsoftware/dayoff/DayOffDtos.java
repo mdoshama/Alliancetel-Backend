@@ -65,7 +65,12 @@ public final class DayOffDtos {
              */
             List<LocalDate> publishedWeeks,
             /** The mode above is the area's own (its manager or an admin opened or closed it there), and which area. */
-            boolean areaOwn, Long areaId) {
+            boolean areaOwn, Long areaId,
+            /**
+             * Days in the coming weeks on which every store of their area is closed (a holiday): everyone is off, so
+             * there's nothing to ask for, and the day counts as one of their days off that week.
+             */
+            List<LocalDate> closedDates) {
     }
 
     /** A manager or admin opens an area's requests up to a date, or back to the usual window (null). */

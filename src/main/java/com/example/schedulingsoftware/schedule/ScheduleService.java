@@ -495,9 +495,12 @@ public class ScheduleService {
         Set<Long> fullWeek = fullWeeks.findForArea(areaId, weekStart).stream()
                 .map(f -> f.getEmployee().getId()).collect(Collectors.toSet());
         List<EmployeeInput> inputs = new ArrayList<>();
+        // A day every store is closed (a holiday) is one of their days off.
+        Set<LocalDate> closed = weekRequests.closedDates(areaId, weekStart);
         for (Employee e : people) {
             Set<LocalDate> off = new HashSet<>(approved.getOrDefault(e.getId(), Set.of()));
-            int usual = fullWeek.contains(e.getId()) ? 0 : Math.max(0, 7 - e.getWorkDaysPerWeek());
+            off.addAll(closed);
+            int usual = fullWeek.contains(e.getId()) ? closed.size() : Math.max(closed.size(), 7 - e.getWorkDaysPerWeek());
             for (java.time.DayOfWeek regular : new java.util.TreeSet<>(e.getRegularDaysOff())) {
                 if (off.size() >= usual) {
                     break;
@@ -1209,7 +1212,7 @@ public class ScheduleService {
                 } else if (kind == ScheduleKind.DAYS_OFF && !fullWeek.contains(e.getId())
                         && e.getRegularDaysOff().contains(date.getDayOfWeek())
                         && approved.getOrDefault(e.getId(), Set.of()).size()
-                                + held.getOrDefault(e.getId(), Set.of()).size() < Math.max(0, 7 - e.getWorkDaysPerWeek())) {
+                                + held.getOrDefault(e.getId(), Set.of()).size() < weekRequests.usualDaysOff(e, weekStart)) {
                     // Their regular day, unless they already have their days off this week (e.g. they swapped it).
                     type = DayType.OFF;
                 }
@@ -2417,6 +2420,7 @@ public class ScheduleService {
         List<BorrowedShift> broughtIn = borrowedRepository.findInto(schedule.getArea().getId(),
                 schedule.getWeekStart(), schedule.getWeekEnd());
 
+        int closedDays = weekRequests.closedDates(schedule.getArea().getId(), schedule.getWeekStart()).size();
         Map<Long, List<ScheduleEntry>> byEmployee = new LinkedHashMap<>();
         Map<LocalDate, Integer> headCount = new HashMap<>();
         for (ScheduleEntry entry : schedule.getEntries()) {
@@ -2501,7 +2505,8 @@ public class ScheduleService {
                     return new EmployeeRow(e.getId(), e.getEmployeeCode(), e.getFullName(), e.getRole(),
                             home == null ? null : home.getId(), home == null ? null : home.getName(),
                             hideStoreRoles ? null : e.getStoreRole(),
-                            fullWeek.contains(e.getId()) ? 7 : e.getWorkDaysPerWeek(), working, cells,
+                            // A day every store is closed is nobody's work day: a 7-day week has 6 then.
+                            Math.min(fullWeek.contains(e.getId()) ? 7 : e.getWorkDaysPerWeek(), 7 - closedDays), working, cells,
                             hideStoreRoles ? List.of() : List.copyOf(e.floatStoreIds()), e.isTrainee(),
                             hideStoreRoles || e.getSubArea() == null ? null : e.getSubArea().getId(),
                             e.isStoreless(), !hideStoreRoles && e.isUniversalFloater());

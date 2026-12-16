@@ -179,6 +179,8 @@ public class DayOffReservations {
      */
     private int fill(Long areaId, LocalDate weekStart, boolean pickDays) {
         LocalDate today = portal.today();
+        // A day every store is closed needs no request: everyone is off, and it counts as one of their days off.
+        dropRequestsOnClosedDays(areaId, weekStart);
         // Someone who asked for a day has no other day held for them.
         int released = releaseHeldForAskers(areaId, weekStart);
         if (released > 0) {
@@ -263,6 +265,54 @@ public class DayOffReservations {
         return n;
     }
 
+    /** How many days off someone gets in that week besides the days the stores are closed (see WeekRequests). */
+    public int usualDaysOff(Employee e, LocalDate anyDayInWeek) {
+        return weekRequests.usualDaysOff(e, anyDayInWeek);
+    }
+
+    /** The days of that week on which none of the area's stores is open. */
+    public java.util.Set<LocalDate> closedDates(Long areaId, LocalDate anyDayInWeek) {
+        return weekRequests.closedDates(areaId, anyDayInWeek);
+    }
+
+    /** Whether none of the area's stores is open that day (a holiday): everyone is off, with nothing to ask for. */
+    public boolean closedDay(Long areaId, LocalDate date) {
+        return weekRequests.closedDates(areaId, date).contains(date);
+    }
+
+    /**
+     * Requests and held days that sit on a day every store is closed (the holiday was added after they were made)
+     * are removed: the day is off for everyone anyway, and it must not count twice. Emergencies are left for the
+     * manager.
+     */
+    private void dropRequestsOnClosedDays(Long areaId, LocalDate weekStart) {
+        LocalDate week = DayOffService.weekStart(weekStart);
+        java.util.Set<LocalDate> closed = weekRequests.closedDates(areaId, week);
+        if (closed.isEmpty()) {
+            return;
+        }
+        int n = 0;
+        for (DayOffStatus status : List.of(DayOffStatus.PENDING, DayOffStatus.APPROVED)) {
+            for (DayOffRequest r : repository.findForArea(areaId, status, week, week.plusDays(6))) {
+                if (closed.contains(r.getOffDate()) && !r.isEmergency()) {
+                    repository.delete(r);
+                    n++;
+                }
+            }
+        }
+        if (n > 0) {
+            repository.flush();
+            log.info("Removed {} day-off request(s) on days the stores are closed (area {}, week of {})", n, areaId, week);
+        }
+        // Days already held for people before the holiday was added: the holiday takes the place of one of them
+        // (a day the system picked first, then the later regular day). Days they asked for themselves stay.
+        if (!published(areaId, week)) {
+            for (Employee e : weekRequests.staffOf(areaId)) {
+                trim(e, week, true, false, true);
+            }
+        }
+    }
+
     /**
      * Reserves each person's regular days off in that week, up to their usual number of days off less the days they
      * asked for themselves (a day they pick replaces their regular day that week), even when the
@@ -277,7 +327,9 @@ public class DayOffReservations {
             if (e.getRegularDaysOff().isEmpty() || fullWeek.contains(e.getId())) {
                 continue;
             }
-            int usual = Math.max(0, 7 - e.getWorkDaysPerWeek());
+            // A day every store is closed (a holiday) is one of their days off: it takes a regular day's place.
+            java.util.Set<LocalDate> closed = weekRequests.closedDates(areaId, week);
+            int usual = weekRequests.usualDaysOff(e, week);
             // Days they asked for themselves replace their regular day that week; an emergency doesn't (it comes on top).
             long already = repository.countByEmployeeIdAndOffDateBetweenAndStatusInAndEmergencyFalseAndReservedFalse(
                     e.getId(), week, week.plusDays(6), List.of(DayOffStatus.PENDING, DayOffStatus.APPROVED))
@@ -288,7 +340,8 @@ public class DayOffReservations {
                     break;
                 }
                 LocalDate date = week.plusDays(dow.getValue() - 1L);
-                if (!date.isAfter(today) || repository.existsByEmployeeIdAndOffDate(e.getId(), date)) {
+                if (!date.isAfter(today) || closed.contains(date)
+                        || repository.existsByEmployeeIdAndOffDate(e.getId(), date)) {
                     continue;
                 }
                 DayOffRequest r = new DayOffRequest();
@@ -458,7 +511,7 @@ public class DayOffReservations {
                 .sorted(java.util.Comparator.comparing(DayOffRequest::isRegular)
                         .thenComparing(r -> r.getStatus() == DayOffStatus.APPROVED))
                 .toList();
-        int usual = Math.max(0, 7 - e.getWorkDaysPerWeek());
+        int usual = weekRequests.usualDaysOff(e, week);
         long extra = ownDaysOff(e, week) + held.size() - usual;
         java.util.ArrayList<DayOffRequest> released = new java.util.ArrayList<>();
         for (DayOffRequest r : canGo) {

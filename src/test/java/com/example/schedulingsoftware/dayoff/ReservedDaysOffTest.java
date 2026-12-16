@@ -456,4 +456,26 @@ class ReservedDaysOffTest {
         assertThrows(org.springframework.security.access.AccessDeniedException.class,
                 () -> employeeService.setRegularDaysOff(anna, List.of(java.time.DayOfWeek.MONDAY)));
     }
+
+    /** Days were already held for the week, then a holiday is added: the holiday takes one of their days off. */
+    @Test
+    void aHolidayAddedLaterTakesOneOfTheDaysAlreadyHeld() {
+        assertEquals(2, daysOff(dee).size());
+        assertEquals(1, daysOff(anna).size());
+        LocalDate holiday = week.plusDays(6);
+        storeService.close(new com.example.schedulingsoftware.store.StoreDtos.ClosureRequest(area, holiday, "Holiday", null));
+
+        // What "Generate" does: bring the held days up to date, then make the week.
+        reservations.fillBeforeGenerating(area, week);
+        var s = scheduleService.generate(area, week, true);
+
+        for (var row : s.rows()) {
+            assertTrue(row.days().get(6).type() != com.example.schedulingsoftware.schedule.DayType.WORK, "off on the holiday");
+            assertEquals(row.expectedWorkDays(), row.scheduledWorkDays(), row.employeeName() + " works their usual days");
+        }
+        assertEquals(5, s.rows().stream().filter(r -> r.employeeId().equals(dee)).findFirst().orElseThrow().scheduledWorkDays());
+        assertEquals(6, s.rows().stream().filter(r -> r.employeeId().equals(anna)).findFirst().orElseThrow().scheduledWorkDays());
+        assertEquals(1, daysOff(dee).size(), "one day besides the holiday");
+        assertEquals(0, daysOff(anna).size(), "the holiday is her day off");
+    }
 }

@@ -19,6 +19,7 @@ public class EmergencyHold {
     public static final String NOTE = "Waiting with the emergency.";
 
     private final DayOffRequestRepository repository;
+    private final com.example.schedulingsoftware.schedule.WeekRequests weekRequests;
 
     /**
      * At start-up: weeks with an emergency already waiting (sent before this rule) are put on hold the same way, so
@@ -79,7 +80,7 @@ public class EmergencyHold {
         java.util.List<DayOffRequest> held = all.stream()
                 .filter(r -> !r.isEmergency() && r.isReserved() && r.getStatus() != DayOffStatus.REJECTED)
                 .toList();
-        int usual = Math.max(0, 7 - all.get(0).getEmployee().getWorkDaysPerWeek());
+        int usual = weekRequests.usualDaysOff(all.get(0).getEmployee(), week);
         long extra = asked + held.size() - usual;
         int n = 0;
         for (DayOffRequest r : held.stream()
