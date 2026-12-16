@@ -27,6 +27,7 @@ public class StoreController {
 
     private final StoreService storeService;
     private final com.example.schedulingsoftware.schedule.ScheduleService scheduleService;
+    private final com.example.schedulingsoftware.dayoff.DayOffReservations reservations;
 
     /** Holiday closures in an area, from today on. */
     @GetMapping("/closures")
@@ -39,6 +40,8 @@ public class StoreController {
     public List<StoreDtos.ClosureResponse> close(@jakarta.validation.Valid @RequestBody StoreDtos.ClosureRequest request) {
         storeService.close(request);
         scheduleService.storesClosed(request.areaId(), request.date());
+        // A day every store is closed counts as one of everyone's days off that week.
+        reservations.applyHolidays(request.areaId(), request.date());
         return storeService.closures(request.areaId());
     }
 

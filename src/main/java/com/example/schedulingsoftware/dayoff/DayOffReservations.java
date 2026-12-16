@@ -275,6 +275,20 @@ public class DayOffReservations {
         return weekRequests.closedDates(areaId, anyDayInWeek);
     }
 
+    /**
+     * Brings a week's days off in line with its holidays: requests on a day every store is closed go, and a day held
+     * for someone beyond what's left of their usual days off is given back (on a schedule already made it becomes a
+     * work day again). Nothing happens in a week without such a day, or once the week is published.
+     */
+    @Transactional
+    public void applyHolidays(Long areaId, LocalDate anyDayInWeek) {
+        LocalDate week = DayOffService.weekStart(anyDayInWeek);
+        if (areaId == null || published(areaId, week)) {
+            return;
+        }
+        dropRequestsOnClosedDays(areaId, week);
+    }
+
     /** Whether none of the area's stores is open that day (a holiday): everyone is off, with nothing to ask for. */
     public boolean closedDay(Long areaId, LocalDate date) {
         return weekRequests.closedDates(areaId, date).contains(date);
@@ -307,7 +321,7 @@ public class DayOffReservations {
         // Days already held for people before the holiday was added: the holiday takes the place of one of them
         // (a day the system picked first, then the later regular day). Days they asked for themselves stay.
         if (!published(areaId, week)) {
-            for (Employee e : weekRequests.staffOf(areaId)) {
+            for (Employee e : weekRequests.everyoneScheduled(areaId)) {
                 trim(e, week, true, false, true);
             }
         }

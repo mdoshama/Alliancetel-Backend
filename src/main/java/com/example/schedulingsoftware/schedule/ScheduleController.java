@@ -109,6 +109,8 @@ public class ScheduleController {
     /** Starts (or starts over) a draft built by hand; the week's main schedule isn't touched. */
     @PostMapping("/drafts")
     public ScheduleResponse createDraft(@Valid @RequestBody ScheduleDtos.DraftRequest request) {
+        accessPolicy.requireManagerOf(request.areaId());
+        reservations.applyHolidays(request.areaId(), request.weekStart());
         return scheduleService.createDraft(request.areaId(), request.weekStart(), request.kind());
     }
 
@@ -124,6 +126,8 @@ public class ScheduleController {
     /** Builds "Schedule by System" again from scratch (changes made there are lost). */
     @PostMapping("/system/rebuild")
     public ScheduleResponse rebuildSystem(@Valid @RequestBody ScheduleDtos.SystemRequest request) {
+        accessPolicy.requireManagerOf(request.areaId());
+        reservations.applyHolidays(request.areaId(), request.weekStart());
         return scheduleService.rebuildSystem(request.areaId(), request.weekStart());
     }
 

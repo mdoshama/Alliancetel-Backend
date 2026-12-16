@@ -532,6 +532,12 @@ public class WeekRequests {
         return staff(areaId);
     }
 
+    /** Everyone on the area's schedule, people without a store (Operations, Trainers) too. */
+    public List<Employee> everyoneScheduled(Long areaId) {
+        return employeeRepository.findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId,
+                SCHEDULED_ROLES).stream().filter(Employee::worksShifts).toList();
+    }
+
     private List<Employee> staff(Long areaId) {
         return employeeRepository.findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId,
                 SCHEDULED_ROLES).stream().filter(Employee::isStoreStaff).toList();

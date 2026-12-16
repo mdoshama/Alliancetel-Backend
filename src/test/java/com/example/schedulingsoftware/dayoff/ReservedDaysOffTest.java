@@ -478,4 +478,26 @@ class ReservedDaysOffTest {
         assertEquals(1, daysOff(dee).size(), "one day besides the holiday");
         assertEquals(0, daysOff(anna).size(), "the holiday is her day off");
     }
+
+    /** The week is already made when the holiday is added: the extra day goes back to work without a reset. */
+    @Test
+    void aHolidayAddedToAMadeWeekGivesTheExtraDayBack() {
+        reservations.fillBeforeGenerating(area, week);
+        scheduleService.generate(area, week, true);
+        LocalDate holiday = week.plusDays(6);
+        storeService.close(new com.example.schedulingsoftware.store.StoreDtos.ClosureRequest(area, holiday, "Holiday", null));
+        scheduleService.storesClosed(area, holiday);
+
+        reservations.applyHolidays(area, week);
+
+        var s = scheduleService.find(area, week).orElseThrow();
+        for (var row : s.rows()) {
+            assertEquals(row.expectedWorkDays(), row.scheduledWorkDays(), row.employeeName() + " works their usual days");
+        }
+        // The system's own tab, rebuilt, agrees.
+        var system = scheduleService.rebuildSystem(area, week);
+        for (var row : system.rows()) {
+            assertEquals(row.expectedWorkDays(), row.scheduledWorkDays(), row.employeeName() + " on By system");
+        }
+    }
 }
