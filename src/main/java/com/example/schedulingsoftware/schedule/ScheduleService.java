@@ -99,24 +99,77 @@ public class ScheduleService {
         // Employees only see a week once their manager has published it.
         return scheduleRepository.findByAreaIdAndWeekStart(areaId, weekStart)
                 .filter(s -> !user.seesOwnOnly() || s.getStatus() == ScheduleStatus.PUBLISHED)
-                // Once made, the week is the manager's: it's shown exactly as they left it.
-                .map(this::toResponse)
+                // Once made, the week is the manager's: it's shown exactly as they left it (plus anyone new).
+                .map(s -> {
+                    addNewPeople(s);
+                    return toResponse(s);
+                })
                 // An Area Manager of one sub area sees that part of the week only.
                 .map(r -> user.isAreaManager() ? AreaManagerView.narrow(r, subAreaOf(user)) : r);
+    }
+
+    /**
+     * Someone who joined the area (a new hire, or moved in from another area) after the week was made is put on it,
+     * so the manager doesn't have to reset the week to see them. On a week built by hand their days start blank; on
+     * any other they work each day still to come at their home store (a floater has no store until placed), are off
+     * on their approved days off and on the days already gone. Nobody else's days are touched, and a week that is
+     * over is left alone. The manager then changes their days like anyone's.
+     */
+    private void addNewPeople(WeeklySchedule schedule) {
+        LocalDate today = LocalDate.now();
+        if (schedule.getWeekEnd().isBefore(today) || schedule.getEntries().isEmpty()) {
+            return;
+        }
+        Long areaId = schedule.getArea().getId();
+        Set<Long> onIt = schedule.getEntries().stream().map(e -> e.getEmployee().getId()).collect(Collectors.toSet());
+        List<Employee> missing = employeeRepository
+                .findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, SCHEDULED_ROLES).stream()
+                .filter(Employee::worksShifts)
+                .filter(e -> !onIt.contains(e.getId()))
+                .toList();
+        if (missing.isEmpty()) {
+            return;
+        }
+        boolean byHand = schedule.getKind() == ScheduleKind.EMPTY || schedule.getKind() == ScheduleKind.DAYS_OFF;
+        Map<Long, Set<LocalDate>> approved = dayOffRepository
+                .findForArea(areaId, DayOffStatus.APPROVED, schedule.getWeekStart(), schedule.getWeekEnd()).stream()
+                .collect(Collectors.groupingBy(r -> r.getEmployee().getId(),
+                        Collectors.mapping(DayOffRequest::getOffDate, Collectors.toSet())));
+        for (Employee e : missing) {
+            Store home = e.isStoreless() ? null : homeStoreOf(e);
+            for (LocalDate date : weekDates(schedule)) {
+                DayType type;
+                if (approved.getOrDefault(e.getId(), Set.of()).contains(date) && schedule.getKind() != ScheduleKind.EMPTY) {
+                    type = DayType.REQUESTED_OFF;
+                } else if (byHand) {
+                    type = DayType.UNSET;
+                } else if (date.isBefore(today) || !anyStoreOpen(schedule, date)) {
+                    type = DayType.OFF;
+                } else {
+                    type = DayType.WORK;
+                }
+                Store store = type == DayType.WORK && home != null && home.isOpenOn(date) ? home : null;
+                schedule.getEntries().add(new ScheduleEntry(schedule, e, date, type, store));
+            }
+        }
+        if (schedule.getStatus() == ScheduleStatus.DRAFT) {
+            schedule.setUpdatedAt(Instant.now());
+        }
+        scheduleRepository.flush();
     }
 
     // ---------- Bringing someone in from another area for a day (rare: a store is short) ----------
 
     /**
-     * A Market Manager of the area (or an admin) brings someone from another area to one of this area's stores for a
-     * day. They stay on their own schedule; that day they count here, and both schedules show it.
+     * A manager or Market Manager of the area (or an admin) brings someone from another area to one of this area's
+     * stores for a day (universal floaters are listed first: they're meant for this). They stay on their own schedule; that day they count here, and both schedules show it.
      */
     @Transactional
     public ScheduleResponse borrow(Long scheduleId, Long employeeId, LocalDate date, Long storeId) {
         WeeklySchedule schedule = scheduleRepository.findById(scheduleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Schedule", scheduleId));
         Long areaId = schedule.getArea().getId();
-        accessPolicy.requireAreaAdmin(areaId);
+        accessPolicy.requireManagerOf(areaId);
         if (date.isBefore(schedule.getWeekStart()) || date.isAfter(schedule.getWeekEnd())) {
             throw new BusinessRuleException("That day isn't in this week.");
         }
@@ -153,14 +206,14 @@ public class ScheduleService {
     public void unborrow(Long borrowedId) {
         BorrowedShift b = borrowedRepository.findById(borrowedId)
                 .orElseThrow(() -> new ResourceNotFoundException("Borrowed shift", borrowedId));
-        accessPolicy.requireAreaAdmin(b.getStore().getArea().getId());
+        accessPolicy.requireManagerOf(b.getStore().getArea().getId());
         borrowedRepository.delete(b);
     }
 
     /** Store staff of every other area, A to Z by area then name, with what their own schedule has that day. */
     @Transactional(readOnly = true)
     public List<ScheduleDtos.BorrowCandidate> borrowCandidates(Long areaId, LocalDate date) {
-        accessPolicy.requireAreaAdmin(areaId);
+        accessPolicy.requireManagerOf(areaId);
         Set<Long> taken = borrowedRepository.findByWorkDateBetween(date, date).stream()
                 .map(b -> b.getEmployee().getId()).collect(Collectors.toSet());
         return employeeRepository.findAll().stream()
@@ -168,8 +221,9 @@ public class ScheduleService {
                         && !e.getArea().getId().equals(areaId))
                 .map(e -> new ScheduleDtos.BorrowCandidate(e.getId(), e.getFullName(), e.getArea().getName(),
                         e.getHomeStore() == null ? null : e.getHomeStore().getName(), homeDay(e, date),
-                        taken.contains(e.getId())))
-                .sorted(Comparator.comparing(ScheduleDtos.BorrowCandidate::areaName, String.CASE_INSENSITIVE_ORDER)
+                        taken.contains(e.getId()), e.isUniversalFloater()))
+                .sorted(Comparator.comparing((ScheduleDtos.BorrowCandidate c) -> !c.universalFloater())
+                        .thenComparing(ScheduleDtos.BorrowCandidate::areaName, String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(ScheduleDtos.BorrowCandidate::employeeName, String.CASE_INSENSITIVE_ORDER))
                 .toList();
     }
@@ -226,6 +280,15 @@ public class ScheduleService {
                 updateEntry(schedule.getId(), entry.getId(), d.type(), d.type() == DayType.WORK ? d.storeId() : null);
             }
         }
+    }
+
+    /**
+     * What this day was when the week was first published ("Oceanside 10am–8pm", "Off"), when it reads differently
+     * now: the day was changed after people first saw the week. Null when unchanged or never published.
+     */
+    static String changedSincePublished(ScheduleEntry e) {
+        String first = e.getFirstPublishedLabel();
+        return first == null || e.getType() == DayType.UNSET || first.equals(ScheduleNotifier.label(e)) ? null : first;
     }
 
     /** The sub area an Area Manager looks after; null = the whole area. */
@@ -568,65 +631,10 @@ public class ScheduleService {
         }
         entry.setManuallyEdited(true);
         entry.setAutoAssigned(false);
-        if (schedule.getKind() == ScheduleKind.MAIN && type != DayType.WORK) {
-            // A new day off on a made week replaces one they had: they keep their usual number of days off.
-            keepUsualDaysOff(schedule, entry);
-        }
+        // The manager decides: any number of days off in a week (a vacation, say). Nothing is put back to work to
+        // keep someone at their usual count; only moving a day off (dragging it to another day) swaps the two.
         schedule.setUpdatedAt(Instant.now());
         return toResponse(schedule);
-    }
-
-    /**
-     * The manager gave {@code kept} as a day off on a made week. If the person now has more days off than they usually
-     * get (1 for a 6-day worker, none for someone working the full week), other days off go back to work, and their
-     * day-off requests are deleted: first a day the system picked, then their regular day, then a day they asked
-     * for, then one a manager gave earlier. An approved emergency is never taken away.
-     */
-    private void keepUsualDaysOff(WeeklySchedule schedule, ScheduleEntry kept) {
-        Employee person = kept.getEmployee();
-        boolean fullWeek = fullWeeks.findForArea(schedule.getArea().getId(), schedule.getWeekStart()).stream()
-                .anyMatch(f -> f.getEmployee().getId().equals(person.getId()));
-        int usual = fullWeek ? 0 : Math.max(0, 7 - person.getWorkDaysPerWeek());
-        List<ScheduleEntry> offs = schedule.getEntries().stream()
-                .filter(e -> e.getEmployee().getId().equals(person.getId()))
-                .filter(e -> e.getType() == DayType.OFF || e.getType() == DayType.REQUESTED_OFF)
-                .filter(e -> anyStoreOpen(schedule, e.getWorkDate()))
-                .toList();
-        int extra = offs.size() - usual;
-        if (extra <= 0) {
-            return;
-        }
-        Map<LocalDate, DayOffRequest> requests = new HashMap<>();
-        offs.forEach(e -> dayOffRepository.findByEmployeeIdAndOffDate(person.getId(), e.getWorkDate())
-                .ifPresent(r -> requests.put(e.getWorkDate(), r)));
-        List<ScheduleEntry> canGo = offs.stream()
-                .filter(e -> !e.getId().equals(kept.getId()))
-                .filter(e -> requests.get(e.getWorkDate()) == null || !requests.get(e.getWorkDate()).isEmergency())
-                .sorted(Comparator.<ScheduleEntry>comparingInt(e -> {
-                    DayOffRequest r = requests.get(e.getWorkDate());
-                    if (r == null) {
-                        return 3; // a day off a manager gave earlier
-                    }
-                    return r.isReserved() && !r.isRegular() ? 0 : r.isRegular() ? 1 : 2;
-                }).thenComparing(ScheduleEntry::getWorkDate))
-                .toList();
-        for (ScheduleEntry back : canGo) {
-            if (extra <= 0) {
-                break;
-            }
-            DayOffRequest r = requests.get(back.getWorkDate());
-            if (r != null && r.getStatus() == DayOffStatus.APPROVED) {
-                takeBack(r, back, kept.getWorkDate());
-            } else if (r != null) {
-                removeForSchedule(r, back);
-            }
-            Store home = homeStoreOf(person);
-            back.setType(DayType.WORK);
-            back.setStore(home != null && home.isOpenOn(back.getWorkDate()) ? home : null);
-            back.setAutoAssigned(false);
-            back.setManuallyEdited(true);
-            extra--;
-        }
     }
 
     /** Start of the reason on a day off a manager took back by changing the schedule. */
@@ -1055,6 +1063,10 @@ public class ScheduleService {
         requireDraft(schedule);
         schedule.setStatus(ScheduleStatus.PUBLISHED);
         schedule.setPublishedAt(Instant.now());
+        // The first time: remember how each day reads, so a later change is marked on the schedule for everyone.
+        if (schedule.getEntries().stream().allMatch(e -> e.getFirstPublishedLabel() == null)) {
+            schedule.getEntries().forEach(e -> e.setFirstPublishedLabel(ScheduleNotifier.label(e)));
+        }
         // WhatsApp: everyone's week the first time; after changes, only the people whose days changed.
         notifier.weekPublished(schedule);
         return toResponse(schedule);
@@ -1110,6 +1122,7 @@ public class ScheduleService {
         accessPolicy.requireManagerOf(areaId);
         return scheduleRepository.findByAreaIdAndWeekStartAndKind(areaId, DayOffService.weekStart(anyDayInWeek), kind)
                 .map(s -> {
+                    addNewPeople(s);
                     if (s.getKind() != ScheduleKind.MAIN) {
                         unlockRevokedDaysOff(s);
                     }
@@ -2480,7 +2493,8 @@ public class ScheduleService {
                                     x.getVisitStore() == null ? null : x.getVisitStore().getName(),
                                     x.getVisitStore() == null ? null : x.getVisitStore().getDisplayColor(),
                                     x.getType() == DayType.WORK
-                                            ? lentOut.get(x.getEmployee().getId() + "|" + x.getWorkDate()) : null))
+                                            ? lentOut.get(x.getEmployee().getId() + "|" + x.getWorkDate()) : null,
+                                    changedSincePublished(x)))
                             .toList();
                     int working = (int) cells.stream().filter(c -> c.type() == DayType.WORK).count();
                     Store home = e.getHomeStore();
@@ -2490,7 +2504,7 @@ public class ScheduleService {
                             fullWeek.contains(e.getId()) ? 7 : e.getWorkDaysPerWeek(), working, cells,
                             hideStoreRoles ? List.of() : List.copyOf(e.floatStoreIds()), e.isTrainee(),
                             hideStoreRoles || e.getSubArea() == null ? null : e.getSubArea().getId(),
-                            e.isStoreless());
+                            e.isStoreless(), !hideStoreRoles && e.isUniversalFloater());
                 })
                 .sorted(rowOrder(byEmployee))
                 .toList();
@@ -2564,7 +2578,9 @@ public class ScheduleService {
                                 b.getEmployee().getFullName(),
                                 b.getEmployee().getArea() == null ? null : b.getEmployee().getArea().getName(),
                                 b.getWorkDate(), b.getStore().getId(), b.getStore().getName(),
-                                b.getStore().getDisplayColor()))
+                                b.getStore().getDisplayColor(),
+                                // Brought in after the week was already out: a change people should notice.
+                                schedule.getPublishedAt() != null && b.getCreatedAt().isAfter(schedule.getPublishedAt())))
                         .toList());
     }
 

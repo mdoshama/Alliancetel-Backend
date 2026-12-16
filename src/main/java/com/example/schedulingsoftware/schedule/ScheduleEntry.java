@@ -82,6 +82,14 @@ public class ScheduleEntry {
     private String publishedLabel;
 
     /**
+     * How this day read the first time the week was published (same wording as {@link #publishedLabel}). It never
+     * changes afterwards, so any day that reads differently now was changed after people first saw the week, and is
+     * marked as changed on the schedule. Null until first published (and for someone added to the week later).
+     */
+    @Column(name = "first_published_label", length = 120)
+    private String firstPublishedLabel;
+
+    /**
      * Why the day was changed on the day itself from the Time Clock, e.g. "Sick" on a work day that became a day off,
      * or "Covering for Ana Lopez" on the person who came in instead. Null for ordinary days.
      */

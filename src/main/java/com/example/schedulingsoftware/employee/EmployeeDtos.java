@@ -60,7 +60,22 @@ public final class EmployeeDtos {
              * Managers and Market Managers: also acts as Operations (on the schedule as Work or Off, no store). Null
              * keeps the current setting.
              */
-            Boolean operations) {
+            Boolean operations,
+            /**
+             * Employees: a universal floater, who any area's manager can bring in for a day (no home store). Null
+             * keeps the current setting.
+             */
+            Boolean universalFloater) {
+
+        public EmployeeRequest(String employeeCode, String firstName, String lastName, String email, String phone,
+                Role role, Long areaId, Long homeStoreId, Integer workDaysPerWeek, Boolean active, Boolean primaryAtStore,
+                Boolean whatsappOptIn, Boolean emailOptIn, java.time.LocalDate birthDate,
+                java.util.List<Long> floatStoreIds, Boolean onSchedule, Boolean smsOptIn, Boolean trainee,
+                Long subAreaId, Boolean operations) {
+            this(employeeCode, firstName, lastName, email, phone, role, areaId, homeStoreId, workDaysPerWeek, active,
+                    primaryAtStore, whatsappOptIn, emailOptIn, birthDate, floatStoreIds, onSchedule, smsOptIn, trainee,
+                    subAreaId, operations, null);
+        }
 
         public EmployeeRequest(String employeeCode, String firstName, String lastName, String email, String phone,
                 Role role, Long areaId, Long homeStoreId, Integer workDaysPerWeek, Boolean active, Boolean primaryAtStore,
@@ -69,7 +84,7 @@ public final class EmployeeDtos {
                 Long subAreaId) {
             this(employeeCode, firstName, lastName, email, phone, role, areaId, homeStoreId, workDaysPerWeek, active,
                     primaryAtStore, whatsappOptIn, emailOptIn, birthDate, floatStoreIds, onSchedule, smsOptIn, trainee,
-                    subAreaId, null);
+                    subAreaId, null, null);
         }
 
         public EmployeeRequest(String employeeCode, String firstName, String lastName, String email, String phone,
@@ -176,7 +191,7 @@ public final class EmployeeDtos {
             java.util.List<java.time.DayOfWeek> regularDaysOff,
             /** In training (shown as "Trainee"). */
             boolean trainee,
-            /** Market Managers: the areas they manage (besides their home area), and their names. */
+            /** Market Managers: the areas they manage (besides their home area); managers: other areas they help in. */
             java.util.List<Long> managedAreaIds,
             java.util.List<String> managedAreaNames,
             /** Their sub area inside the area; null = none (a floater across the area). */
@@ -185,7 +200,9 @@ public final class EmployeeDtos {
             /** A manager or Market Manager who also acts as Operations. */
             boolean operations,
             /** On the schedule without a store (Operations, or a manager acting as Operations): just Work or Off. */
-            boolean storeless) {
+            boolean storeless,
+            /** An employee any area's manager can bring in for a day. */
+            boolean universalFloater) {
 
         public static EmployeeResponse from(Employee e) {
             return new EmployeeResponse(
@@ -220,16 +237,17 @@ public final class EmployeeDtos {
                     e.isSmsOptIn() ? e.getSmsConsentBy() : null,
                     e.getRegularDaysOff().stream().sorted().toList(),
                     e.isTrainee(),
-                    e.getRole() == Role.MARKET_MANAGER ? e.getManagedAreas().stream()
+                    e.isManagerRole() ? e.getManagedAreas().stream()
                             .sorted(java.util.Comparator.comparing(com.example.schedulingsoftware.area.Area::getName))
                             .map(com.example.schedulingsoftware.area.Area::getId).toList() : java.util.List.of(),
-                    e.getRole() == Role.MARKET_MANAGER ? e.getManagedAreas().stream()
+                    e.isManagerRole() ? e.getManagedAreas().stream()
                             .map(com.example.schedulingsoftware.area.Area::getName).sorted().toList()
                             : java.util.List.of(),
                     e.getSubArea() == null ? null : e.getSubArea().getId(),
                     e.getSubArea() == null ? null : e.getSubArea().getName(),
                     e.isManagerRole() && e.isOperations(),
-                    e.isStoreless());
+                    e.isStoreless(),
+                    e.isUniversalFloater());
         }
     }
 

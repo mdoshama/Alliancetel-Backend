@@ -92,6 +92,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/employees/*/work-days").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
                         // Managers edit the employees in their area (no adding, deactivating or role changes: see EmployeeService).
                         .requestMatchers(HttpMethod.PUT, "/api/employees/*").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
+                        // Giving a manager other areas to help in: admins, and Market Managers for their own areas.
+                        .requestMatchers(HttpMethod.PUT, "/api/employees/*/managed-areas").hasAnyRole(ADMIN, MARKET_MANAGER)
                         // Market Managers add people to their areas and reset passwords; removing someone is for admins.
                         .requestMatchers(HttpMethod.POST, "/api/employees", "/api/employees/*/reset-password")
                         .hasAnyRole(ADMIN, MARKET_MANAGER)

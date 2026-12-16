@@ -34,7 +34,7 @@ public class LiveChangeInterceptor implements HandlerInterceptor {
         }
         CurrentUser actor = CurrentUser.find().orElse(null);
         // A Market Manager works in one of their areas at a time (the app sends it): that area's screens hear it.
-        Long workingArea = actor != null && actor.isMarketManager() ? areaHeader(request.getHeader("X-Area-Id")) : null;
+        Long workingArea = actor != null && actor.isManager() ? areaHeader(request.getHeader("X-Area-Id")) : null;
         liveUpdates.publish(topic, actor, workingArea, cleanClientId(request.getHeader(CLIENT_HEADER)));
     }
 

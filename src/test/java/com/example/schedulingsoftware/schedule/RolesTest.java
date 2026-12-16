@@ -217,8 +217,8 @@ class RolesTest {
         int before = here.storeCoverage().stream().filter(c -> storeA.equals(c.storeId())).findFirst().orElseThrow()
                 .dailyHeadCount().get(dayIndex);
 
-        // A manager of one area can't; the area's Market Manager can.
-        TestUsers.signInAs(manager, Role.MANAGER, area);
+        // Not a manager of another area; the area's own manager and its Market Manager can.
+        TestUsers.signInAs(-9L, Role.MANAGER, otherArea);
         assertThatThrownBy(() -> scheduleService.borrow(here.id(), oli, oliWork.date(), storeA))
                 .isInstanceOf(AccessDeniedException.class);
         TestUsers.signInAsMarketManager(mm, null, Set.of(area));
@@ -255,6 +255,173 @@ class RolesTest {
         assertThat(scheduleService.find(area, week).orElseThrow().borrowed()).isEmpty();
         assertThat(row(scheduleService.find(otherArea, week).orElseThrow(), oli).days())
                 .allSatisfy(c -> assertThat(c.lentTo()).isNull());
+    }
+
+    @Test
+    void onADraftTheManagerGivesAnyNumberOfDaysOff() {
+        ScheduleResponse s = scheduleService.generate(area, week, true);
+        TestUsers.signInAs(manager, Role.MANAGER, area);
+        // A vacation: six days off for someone who works six days a week. Every one of them stays.
+        List<DayCell> days = row(s, ann).days();
+        for (int i = 0; i < 6; i++) {
+            scheduleService.updateEntry(s.id(), days.get(i).entryId(), DayType.OFF, null);
+        }
+        EmployeeRow after = row(scheduleService.find(area, week).orElseThrow(), ann);
+        assertThat(after.days().subList(0, 6)).allSatisfy(c -> assertThat(c.type()).isNotEqualTo(DayType.WORK));
+        // And the other way: every day a work day.
+        for (DayCell c : after.days()) {
+            scheduleService.updateEntry(s.id(), c.entryId(), DayType.WORK, storeA);
+        }
+        assertThat(row(scheduleService.find(area, week).orElseThrow(), ann).days())
+                .allSatisfy(c -> assertThat(c.type()).isEqualTo(DayType.WORK));
+        // It publishes as the manager left it.
+        for (int i = 0; i < 6; i++) {
+            scheduleService.updateEntry(s.id(), days.get(i).entryId(), DayType.OFF, null);
+        }
+        ScheduleResponse published = scheduleService.publish(s.id());
+        assertThat(row(published, ann).days().subList(0, 6))
+                .allSatisfy(c -> assertThat(c.type()).isNotEqualTo(DayType.WORK));
+    }
+
+    @Test
+    void aManagerHelpsInAnotherAreaOnceGivenIt() {
+        scheduleService.generate(otherArea, week, true);
+        // Not before they're given the area.
+        TestUsers.signInAs(manager, Role.MANAGER, area);
+        assertThatThrownBy(() -> scheduleService.find(otherArea, week)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> employeeService.setManagedAreas(manager, List.of(otherArea)))
+                .isInstanceOf(AccessDeniedException.class);
+
+        // A Market Manager gives the areas they run, and no others.
+        TestUsers.signInAsAdmin();
+        Long mm = employeeService.create(person("RL-15", "Mia", Role.MARKET_MANAGER, null, null, false)).employee().id();
+        employeeService.setManagedAreas(mm, List.of(otherArea));
+        Long third = areaService.create(new AreaRequest("RL Third", null, true)).id();
+        TestUsers.signInAsMarketManager(mm, null, Set.of(otherArea));
+        assertThatThrownBy(() -> employeeService.setManagedAreas(manager, List.of(third)))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(employeeService.setManagedAreas(manager, List.of(otherArea)).managedAreaIds()).containsExactly(otherArea);
+
+        // Now they make that area's schedule like its manager; still not an admin of it.
+        var asHelper = new com.example.schedulingsoftware.auth.CurrentUser(manager, "m@t.example", "Max Rl", Role.MANAGER,
+                area, false, Set.of(area, otherArea));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(asHelper, null,
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_MANAGER"))));
+        ScheduleResponse theirs = scheduleService.find(otherArea, week).orElseThrow();
+        DayCell oliDay = row(theirs, oli).days().get(0);
+        scheduleService.updateEntry(theirs.id(), oliDay.entryId(), DayType.OFF, null);
+        assertThat(areaService.findAll()).extracting(a -> a.id()).contains(area, otherArea).doesNotContain(third);
+        assertThatThrownBy(() -> storeService.create(new StoreRequest(otherArea, "RL Z", "RZ", null, 1, true, null, null, null, null)))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> scheduleService.find(third, week)).isInstanceOf(AccessDeniedException.class);
+
+        // An admin's list replaces it: taken away again.
+        TestUsers.signInAsAdmin();
+        assertThat(employeeService.setManagedAreas(manager, List.of()).managedAreaIds()).isEmpty();
+    }
+
+    @Test
+    void aUniversalFloaterCanBeBroughtInByAnyAreasManager() {
+        Long flo = employeeService.create(new EmployeeRequest("RL-16", "Flo", "Rl", "rl-16@t.example", null, Role.EMPLOYEE,
+                otherArea, otherStore, 6, true, false, null, null, null, null, null, null, null, null, null, true))
+                .employee().id();
+        // A universal floater has no home store.
+        assertThat(employeeService.findById(flo).universalFloater()).isTrue();
+        assertThat(employeeService.findById(flo).homeStoreId()).isNull();
+        ScheduleResponse here = scheduleService.generate(area, week, true);
+        ScheduleResponse there = scheduleService.generate(otherArea, week, true);
+        DayCell floWork = row(there, flo).days().stream().filter(c -> c.type() == DayType.WORK).findFirst().orElseThrow();
+        assertThat(row(there, flo).universalFloater()).isTrue();
+
+        // The area's manager brings people in too; universal floaters are listed first.
+        TestUsers.signInAs(manager, Role.MANAGER, area);
+        assertThat(scheduleService.borrowCandidates(area, floWork.date()))
+                .extracting(ScheduleDtos.BorrowCandidate::employeeId).startsWith(flo).contains(oli);
+        ScheduleResponse after = scheduleService.borrow(here.id(), flo, floWork.date(), storeA);
+        assertThat(after.borrowed()).singleElement().satisfies(b -> assertThat(b.employeeId()).isEqualTo(flo));
+        scheduleService.unborrow(after.borrowed().get(0).id());
+
+        // Only an admin or the area's Market Manager decides who is one.
+        TestUsers.signInAs(manager, Role.MANAGER, area);
+        assertThatThrownBy(() -> employeeService.update(ann, new EmployeeRequest("RL-1", "Ann", "Rl", "rl-1@t.example",
+                null, Role.EMPLOYEE, area, storeA, 6, true, false, null, null, null, null, null, null, null, null, null,
+                true))).isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    void aDayChangedAfterTheWeekWasPublishedIsMarkedForEveryone() {
+        ScheduleResponse draft = scheduleService.generate(area, week, true);
+        DayCell first = row(draft, ann).days().stream().filter(c -> c.type() == DayType.WORK).findFirst().orElseThrow();
+        // Changes made while it's still the first draft are just the draft: nothing is marked.
+        scheduleService.updateEntry(draft.id(), first.entryId(), DayType.WORK, storeB);
+        ScheduleResponse out = scheduleService.publish(draft.id());
+        assertThat(out.rows()).allSatisfy(r -> assertThat(r.days()).allSatisfy(c -> assertThat(c.changedFrom()).isNull()));
+
+        // Mid-week: back to draft, one day changed, published again.
+        scheduleService.revertToDraft(draft.id());
+        scheduleService.updateEntry(draft.id(), first.entryId(), DayType.OFF, null);
+        ScheduleResponse again = scheduleService.publish(draft.id());
+        assertThat(row(again, ann).days()).filteredOn(c -> c.date().equals(first.date())).singleElement()
+                .satisfies(c -> assertThat(c.changedFrom()).startsWith("RL B Store"));
+        assertThat(row(again, ann).days()).filteredOn(c -> !c.date().equals(first.date()))
+                .allSatisfy(c -> assertThat(c.changedFrom()).isNull());
+
+        // The employee sees the mark too.
+        TestUsers.signInAs(ann, Role.EMPLOYEE, area);
+        assertThat(row(scheduleService.find(area, week).orElseThrow(), ann).days())
+                .filteredOn(c -> c.date().equals(first.date())).singleElement()
+                .satisfies(c -> assertThat(c.changedFrom()).isNotNull());
+
+        // Put back as it was: no longer marked. Someone brought in after publishing is flagged as a change.
+        TestUsers.signInAs(manager, Role.MANAGER, area);
+        scheduleService.revertToDraft(draft.id());
+        scheduleService.updateEntry(draft.id(), first.entryId(), DayType.WORK, storeB);
+        ScheduleResponse back = scheduleService.publish(draft.id());
+        assertThat(row(back, ann).days()).allSatisfy(c -> assertThat(c.changedFrom()).isNull());
+        TestUsers.signInAsAdmin();
+        ScheduleResponse there = scheduleService.generate(otherArea, week, true);
+        DayCell oliWork = row(there, oli).days().stream().filter(c -> c.type() == DayType.WORK).findFirst().orElseThrow();
+        TestUsers.signInAs(manager, Role.MANAGER, area);
+        assertThat(scheduleService.borrow(draft.id(), oli, oliWork.date(), storeA).borrowed()).singleElement()
+                .satisfies(b -> assertThat(b.addedAfterPublish()).isTrue());
+    }
+
+    @Test
+    void someoneNewToTheAreaShowsOnTheWeekWithoutResettingIt() {
+        ScheduleResponse made = scheduleService.generate(area, week, true);
+        // The manager already changed something by hand: it must survive.
+        DayCell annDay = row(made, ann).days().stream().filter(c -> c.type() == DayType.WORK).findFirst().orElseThrow();
+        scheduleService.updateEntry(made.id(), annDay.entryId(), DayType.WORK, storeB);
+        scheduleService.createDraft(area, week, ScheduleKind.EMPTY);
+
+        // A new hire, and someone moved in from another area.
+        Long nia = employeeService.create(person("RL-17", "Nia", Role.EMPLOYEE, area, storeA, null)).employee().id();
+        employeeService.update(oli, person("RL-3", "Oli", Role.EMPLOYEE, area, null, null));
+
+        ScheduleResponse now = scheduleService.find(area, week).orElseThrow();
+        assertThat(now.id()).isEqualTo(made.id());
+        assertThat(row(now, nia).days()).allSatisfy(c -> {
+            assertThat(c.type()).isEqualTo(DayType.WORK);
+            assertThat(c.storeId()).isEqualTo(storeA);
+        });
+        // A floater works with no store yet: the manager places them.
+        assertThat(row(now, oli).days()).allSatisfy(c -> assertThat(c.type()).isEqualTo(DayType.WORK));
+        assertThat(row(now, ann).days()).filteredOn(c -> c.date().equals(annDay.date())).singleElement()
+                .satisfies(c -> assertThat(c.storeId()).isEqualTo(storeB));
+        // On a draft built by hand their days are blank, for the manager to place.
+        ScheduleResponse byHand = scheduleService.findDraft(area, week, ScheduleKind.EMPTY).orElseThrow();
+        assertThat(row(byHand, nia).days()).allSatisfy(c -> assertThat(c.type()).isEqualTo(DayType.UNSET));
+        // Loading again adds nobody twice; and the manager changes the new person's days like anyone's.
+        ScheduleResponse again = scheduleService.find(area, week).orElseThrow();
+        assertThat(again.rows()).filteredOn(r -> r.employeeId().equals(nia)).hasSize(1);
+        scheduleService.updateEntry(made.id(), row(again, nia).days().get(0).entryId(), DayType.OFF, null);
+
+        // A published week gets them too, and employees see them.
+        scheduleService.publish(made.id());
+        Long pat = employeeService.create(person("RL-18", "Pat", Role.EMPLOYEE, area, storeB, null)).employee().id();
+        TestUsers.signInAs(ann, Role.EMPLOYEE, area);
+        assertThat(scheduleService.find(area, week).orElseThrow().rows()).extracting(EmployeeRow::employeeId).contains(pat, nia);
     }
 
     @Test

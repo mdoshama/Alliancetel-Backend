@@ -107,7 +107,12 @@ public final class ScheduleDtos {
             String visitStoreName,
             String visitStoreColor,
             /** Away that day covering a store in another area ("Hollywood · Los Angeles"); null otherwise. */
-            String lentTo) {
+            String lentTo,
+            /**
+             * Changed after the week was first published: what the day was then ("Oceanside 10am–8pm", "Off").
+             * Null when unchanged. Everyone sees it, so nobody misses a change made mid-week.
+             */
+            String changedFrom) {
     }
 
     /** Operations people: the store they visit on a work day; null clears it. */
@@ -146,7 +151,17 @@ public final class ScheduleDtos {
             /** Their sub area inside the area (managers and admins only); null = none (a floater across the area). */
             Long subAreaId,
             /** On the schedule without a store (Operations, or a manager acting as Operations): just Work or Off. */
-            boolean storeless) {
+            boolean storeless,
+            /** A universal floater: can be brought to any area's stores for a day. */
+            boolean universalFloater) {
+
+        public EmployeeRow(Long employeeId, String employeeCode, String employeeName, Role role, Long homeStoreId,
+                String homeStoreName, com.example.schedulingsoftware.employee.StoreRole storeRole, int expectedWorkDays,
+                int scheduledWorkDays, List<DayCell> days, List<Long> floatStoreIds, boolean trainee, Long subAreaId,
+                boolean storeless) {
+            this(employeeId, employeeCode, employeeName, role, homeStoreId, homeStoreName, storeRole, expectedWorkDays,
+                    scheduledWorkDays, days, floatStoreIds, trainee, subAreaId, storeless, false);
+        }
 
         public EmployeeRow(Long employeeId, String employeeCode, String employeeName, Role role, Long homeStoreId,
                 String homeStoreName, com.example.schedulingsoftware.employee.StoreRole storeRole, int expectedWorkDays,
@@ -264,7 +279,9 @@ public final class ScheduleDtos {
 
     /** Someone from another area covering a store of this area for a day. */
     public record Borrowed(Long id, Long employeeId, String employeeName, String homeAreaName, LocalDate date,
-            Long storeId, String storeName, String storeColor) {
+            Long storeId, String storeName, String storeColor,
+            /** Brought in after the week was published (shown as a change). */
+            boolean addedAfterPublish) {
     }
 
     /** Bring someone from another area to a store of this schedule's area for a day. */
@@ -276,7 +293,9 @@ public final class ScheduleDtos {
      * when that week isn't made there yet.
      */
     public record BorrowCandidate(Long employeeId, String employeeName, String areaName, String homeStoreName,
-            DayType day, boolean alreadyBorrowed) {
+            DayType day, boolean alreadyBorrowed,
+            /** A universal floater: any manager of the area can bring them in. */
+            boolean universalFloater) {
     }
 
     /** Someone on another area's schedule who visits a store of this area on a day. */

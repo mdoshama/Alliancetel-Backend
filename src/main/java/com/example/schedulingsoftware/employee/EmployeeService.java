@@ -440,22 +440,36 @@ public class EmployeeService {
     }
 
     /**
-     * Admins: the areas a Market Manager manages, besides their home area (which they always manage). It applies on
+     * The areas someone manages besides their home area (which they always manage). For a Market Manager: the areas
+     * they run, set by an admin. For a manager: other areas they help make the schedule in, set by an admin, or by a
+     * Market Manager for the areas that Market Manager runs (areas outside those stay as they were). It applies on
      * their next request (the signed-in user is loaded fresh each time).
      */
     @Transactional
     public EmployeeResponse setManagedAreas(Long id, java.util.List<Long> areaIds) {
-        if (!accessPolicy.current().isAdmin()) {
-            throw new org.springframework.security.access.AccessDeniedException("Only an admin can assign areas.");
-        }
+        var by = accessPolicy.current();
         Employee employee = getEmployee(id);
-        if (employee.getRole() != Role.MARKET_MANAGER) {
-            throw new BusinessRuleException(employee.getFullName() + " isn't a Market Manager.");
+        if (!employee.isManagerRole()) {
+            throw new BusinessRuleException(employee.getFullName() + " isn't a manager.");
+        }
+        boolean helper = employee.getRole() == Role.MANAGER;
+        if (!by.isAdmin() && !(helper && by.isMarketManager())) {
+            throw new org.springframework.security.access.AccessDeniedException(helper
+                    ? "Only an admin or a Market Manager can give a manager other areas."
+                    : "Only an admin can assign areas.");
         }
         java.util.Set<com.example.schedulingsoftware.area.Area> areas = new java.util.HashSet<>();
+        if (!by.isAdmin()) {
+            // A Market Manager decides for the areas they run; what the manager has elsewhere isn't theirs to change.
+            employee.getManagedAreas().stream().filter(a -> !by.manages(a.getId())).forEach(areas::add);
+        }
         for (Long areaId : new java.util.LinkedHashSet<>(areaIds)) {
             if (employee.getArea() != null && employee.getArea().getId().equals(areaId)) {
                 continue;
+            }
+            if (!by.isAdmin() && !by.manages(areaId)) {
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "You can only give access to the areas you manage.");
             }
             areas.add(areaService.getArea(areaId));
         }
@@ -661,8 +675,8 @@ public class EmployeeService {
         }
         employee.setRole(request.role());
         employee.setOperations(actsAsOps);
-        if (request.role() != Role.MARKET_MANAGER) {
-            // Only Market Managers manage areas besides their own.
+        if (request.role() != Role.MARKET_MANAGER && request.role() != Role.MANAGER) {
+            // Only Market Managers, and managers helping elsewhere, have areas besides their own.
             employee.getManagedAreas().clear();
         }
         employee.setArea(areaId == null ? null : areaService.getArea(areaId));
@@ -693,6 +707,19 @@ public class EmployeeService {
             employee.setOnSchedule(true);
         } else if (request.onSchedule() != null) {
             employee.setOnSchedule(request.onSchedule());
+        }
+        // Only employees can be universal floaters (set by an admin or a Market Manager); they have no home store.
+        if (request.role() != Role.EMPLOYEE) {
+            employee.setUniversalFloater(false);
+        } else if (request.universalFloater() != null && request.universalFloater() != employee.isUniversalFloater()) {
+            if (!accessPolicy.isAreaAdmin(areaId)) {
+                throw new BusinessRuleException("Only an admin or a Market Manager can change who is a universal floater.");
+            }
+            employee.setUniversalFloater(request.universalFloater());
+        }
+        if (employee.isUniversalFloater()) {
+            employee.setHomeStore(null);
+            employee.setPrimaryAtStore(false);
         }
         // Only employees can be trainees.
         if (request.role() != Role.EMPLOYEE) {

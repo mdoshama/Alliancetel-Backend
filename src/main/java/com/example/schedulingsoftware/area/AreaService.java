@@ -32,7 +32,7 @@ public class AreaService {
         // Managers and employees only see their own area.
         var user = accessPolicy.current();
         // Market Managers see the areas they manage.
-        Long onlyArea = user.isMarketManager() ? null : accessPolicy.restrictToArea(null);
+        Long onlyArea = user.isManager() ? null : accessPolicy.restrictToArea(null);
         // How an area is split is for managers and admins; employees get no sub areas.
         Map<Long, List<AreaDtos.SubAreaRef>> subs = new java.util.HashMap<>();
         if (!user.seesOwnOnly()) {
@@ -45,7 +45,7 @@ public class AreaService {
             }
         }
         return areaRepository.findAllByOrderByNameAsc().stream()
-                .filter(a -> !user.isMarketManager() || user.manages(a.getId()))
+                .filter(a -> !user.isManager() || user.manages(a.getId()))
                 .filter(a -> onlyArea == null || a.getId().equals(onlyArea))
                 .map(a -> toResponse(a, counts.getOrDefault(a.getId(), 0L), subs.getOrDefault(a.getId(), List.of())))
                 .toList();

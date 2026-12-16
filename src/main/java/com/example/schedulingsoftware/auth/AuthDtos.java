@@ -85,7 +85,7 @@ public final class AuthDtos {
             if (e.isManagerRole() && e.getArea() != null) {
                 areas.put(e.getArea().getId(), e.getArea().getName());
             }
-            if (e.getRole() == Role.MARKET_MANAGER) {
+            if (e.isManagerRole()) {
                 e.getManagedAreas().forEach(a -> areas.put(a.getId(), a.getName()));
             }
             return areas.entrySet().stream().map(x -> new AreaRef(x.getKey(), x.getValue()))

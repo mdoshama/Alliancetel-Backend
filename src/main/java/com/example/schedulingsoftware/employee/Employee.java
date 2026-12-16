@@ -87,7 +87,10 @@ public class Employee {
             inverseJoinColumns = @JoinColumn(name = "store_id"))
     private java.util.Set<Store> floatStores = new java.util.HashSet<>();
 
-    /** Market Managers: the areas an admin gave them to manage (besides their home area). Empty for everyone else. */
+    /**
+     * Market Managers: the areas an admin gave them to manage (besides their home area). Managers: other areas they
+     * help make the schedule in (given by an admin or that area's Market Manager). Empty for everyone else.
+     */
     @jakarta.persistence.ManyToMany(fetch = FetchType.LAZY)
     @jakarta.persistence.JoinTable(name = "employee_managed_areas",
             joinColumns = @JoinColumn(name = "employee_id"),
@@ -134,6 +137,14 @@ public class Employee {
     @Column(name = "acts_as_operations", nullable = false)
     @ColumnDefault("false")
     private boolean operations;
+
+    /**
+     * Universal floater: an employee who can be brought to any area's stores for a day by that area's manager (not
+     * only by an admin or Market Manager). They stay on their own area's schedule as a floater, with no home store.
+     */
+    @Column(name = "universal_floater", nullable = false)
+    @ColumnDefault("false")
+    private boolean universalFloater;
 
     /**
      * In training: shown as "Trainee" and listed after everyone else on the schedule. Otherwise works like an employee
@@ -243,9 +254,8 @@ public class Employee {
             if (area != null) {
                 ids.add(area.getId());
             }
-            if (role == Role.MARKET_MANAGER) {
-                managedAreas.forEach(a -> ids.add(a.getId()));
-            }
+            // A Market Manager's areas, or the other areas a manager helps in.
+            managedAreas.forEach(a -> ids.add(a.getId()));
         }
         return ids;
     }

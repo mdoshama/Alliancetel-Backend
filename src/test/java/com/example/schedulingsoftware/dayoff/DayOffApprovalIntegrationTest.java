@@ -146,20 +146,19 @@ class DayOffApprovalIntegrationTest {
     }
 
     @Test
-    void movingADayOffOnTheScheduleTellsThemTheNewDay() {
+    void aSecondDayOffGivenOnTheScheduleLeavesTheFirstOne() {
         ScheduleResponse s = scheduleService.generate(area, monday);
         DayCell workDay = workDayWithFullStaff(s, anna);
         DayOffResponse given = dayOffService.create(new CreateDayOffRequest(anna, List.of(workDay.date()), null, null)).getFirst();
         ScheduleResponse after = scheduleService.find(area, monday).orElseThrow();
-        // The manager gives her another day off instead: the old one goes back to work.
+        // The manager gives her another day off as well (a vacation, say): the first one stays as it is.
         DayCell other = after.rows().stream().filter(r -> r.employeeId().equals(anna)).findFirst().orElseThrow()
                 .days().stream().filter(d -> d.type() == DayType.WORK && !d.date().equals(workDay.date())).findFirst()
                 .orElseThrow();
         ScheduleResponse moved = scheduleService.updateEntry(after.id(), other.entryId(), DayType.OFF, null);
-        assertEquals(DayType.WORK, day(moved, anna, workDay.date()).type());
+        assertEquals(DayType.REQUESTED_OFF, day(moved, anna, workDay.date()).type());
         DayOffRequest old = dayOffRequestRepository.findById(given.id()).orElseThrow();
-        assertEquals(DayOffStatus.REJECTED, old.getStatus());
-        assertTrue(old.getDecisionChangeReason().contains("instead"), old.getDecisionChangeReason());
+        assertEquals(DayOffStatus.APPROVED, old.getStatus());
         // The new day is hers on her side too, not only on the schedule.
         DayOffRequest now = dayOffRequestRepository.findByEmployeeIdAndOffDate(anna, other.date()).orElseThrow();
         assertEquals(DayOffStatus.APPROVED, now.getStatus());

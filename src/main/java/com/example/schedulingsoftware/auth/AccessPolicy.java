@@ -26,8 +26,9 @@ public class AccessPolicy {
         if (user.isAdmin() || user.isBackOffice()) {
             return requestedAreaId;
         }
-        // Market Managers work one of their areas at a time (the app always says which); their home area by default.
-        if (user.isMarketManager()) {
+        // Market Managers, and managers who help in other areas, work one of their areas at a time (the app always
+        // says which); their home area by default. A manager of one area only ever gets that area.
+        if (user.isManager()) {
             if (requestedAreaId != null) {
                 if (!user.manages(requestedAreaId)) {
                     throw new AccessDeniedException("You can only access the areas you manage.");
@@ -50,7 +51,7 @@ public class AccessPolicy {
     /** Throws unless the user is an admin or belongs to the given area. */
     public void requireArea(Long areaId) {
         CurrentUser user = current();
-        if (user.isMarketManager() && user.manages(areaId)) {
+        if (user.isManager() && user.manages(areaId)) {
             return;
         }
         if (!user.isAdmin() && (areaId == null || !areaId.equals(user.areaId()))) {

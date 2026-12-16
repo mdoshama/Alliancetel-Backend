@@ -107,20 +107,21 @@ class ManagerOwnsTheMadeWeekTest {
     }
 
     @Test
-    void movingADayOffOnTheScheduleDropsTheOldOne() {
+    void givingAnotherDayOffOnTheScheduleKeepsBoth() {
         reservations.reserveWeek(area, week);
         ScheduleResponse s = scheduleService.generate(area, week, true);
         int old = offIndex(row(s, anna));
         int next = old == 6 ? 5 : old + 1;
         assertEquals(1, liveRequests(anna), "the system gave her one day");
 
-        // The manager gives her another day off: the system's day goes back to work and its request is deleted.
+        // The manager gives her another day off: the week is theirs, so she is off both days (dragging a day off to
+        // another day is how one is moved; see the next test).
         DayCell newDay = row(s, anna).days().get(next);
         ScheduleResponse after = scheduleService.updateEntry(s.id(), newDay.entryId(), DayType.OFF, null);
         assertEquals(DayType.OFF, row(after, anna).days().get(next).type());
-        assertEquals(DayType.WORK, row(after, anna).days().get(old).type(), "not off on the old day too");
-        assertEquals(6, row(after, anna).scheduledWorkDays(), "still one day off");
-        assertEquals(1, liveRequests(anna), "only the new day is hers: the old one is gone");
+        assertTrue(row(after, anna).days().get(old).type() != DayType.WORK, "the day she had stays off");
+        assertEquals(5, row(after, anna).scheduledWorkDays(), "two days off, as the manager set");
+        assertEquals(2, liveRequests(anna), "both days are hers");
     }
 
     @Test

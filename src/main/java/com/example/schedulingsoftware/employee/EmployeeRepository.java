@@ -72,7 +72,7 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSp
     default java.util.Set<Long> managedAreaIdsOf(Long id, Role role) {
         java.util.Set<Long> ids = new java.util.TreeSet<>();
         findById(id).map(Employee::getArea).ifPresent(a -> ids.add(a.getId()));
-        if (role == Role.MARKET_MANAGER) {
+        if (role == Role.MARKET_MANAGER || role == Role.MANAGER) {
             ids.addAll(findAssignedAreaIds(id));
         }
         return ids;
