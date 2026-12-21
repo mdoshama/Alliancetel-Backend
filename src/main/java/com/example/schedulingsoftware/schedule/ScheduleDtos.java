@@ -153,14 +153,16 @@ public final class ScheduleDtos {
             /** On the schedule without a store (Operations, or a manager acting as Operations): just Work or Off. */
             boolean storeless,
             /** A universal floater: can be brought to any area's stores for a day. */
-            boolean universalFloater) {
+            boolean universalFloater,
+            /** Their phone, so schedule makers can find someone by it (managers and admins only). */
+            String phone) {
 
         public EmployeeRow(Long employeeId, String employeeCode, String employeeName, Role role, Long homeStoreId,
                 String homeStoreName, com.example.schedulingsoftware.employee.StoreRole storeRole, int expectedWorkDays,
                 int scheduledWorkDays, List<DayCell> days, List<Long> floatStoreIds, boolean trainee, Long subAreaId,
                 boolean storeless) {
             this(employeeId, employeeCode, employeeName, role, homeStoreId, homeStoreName, storeRole, expectedWorkDays,
-                    scheduledWorkDays, days, floatStoreIds, trainee, subAreaId, storeless, false);
+                    scheduledWorkDays, days, floatStoreIds, trainee, subAreaId, storeless, false, null);
         }
 
         public EmployeeRow(Long employeeId, String employeeCode, String employeeName, Role role, Long homeStoreId,
@@ -295,7 +297,11 @@ public final class ScheduleDtos {
     public record BorrowCandidate(Long employeeId, String employeeName, String areaName, String homeStoreName,
             DayType day, boolean alreadyBorrowed,
             /** A universal floater: any manager of the area can bring them in. */
-            boolean universalFloater) {
+            boolean universalFloater,
+            /** NTID and phone, so the schedule maker can find them by either. */
+            String employeeCode, String phone,
+            /** Free to come that day: not off (on their schedule, or a day off they have), not covering elsewhere. */
+            boolean available) {
     }
 
     /** Someone on another area's schedule who visits a store of this area on a day. */
@@ -317,6 +323,8 @@ public final class ScheduleDtos {
 
     /** One of the week's schedules, for the tabs: which exist, and how far along each is. */
     public record DraftSummary(Long id, ScheduleKind kind, ScheduleStatus status, int blankDays, Instant updatedAt,
-                               boolean saved) {
+                               boolean saved,
+                               /** Published at least once (even if it is a draft again now, to be changed). */
+                               boolean everPublished) {
     }
 }

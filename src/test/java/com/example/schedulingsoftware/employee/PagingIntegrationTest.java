@@ -140,7 +140,9 @@ class PagingIntegrationTest {
 
     @Test
     void pagesAndSearchesDayOffRequests() {
-        LocalDate monday = DayOffService.weekStart(LocalDate.now()).plusWeeks(2);
+        // The furthest week requests reach, counted from today in the company's time zone (as the server does), so
+        // this also holds on a machine whose own clock is already on the next day.
+        LocalDate monday = DayOffService.weekStart(LocalDate.now(java.time.ZoneId.of("America/Los_Angeles"))).plusWeeks(2);
         for (int i = 0; i < 6; i++) {
             Long floater = people.get(20 + (i % 3));
             dayOffService.create(new CreateDayOffRequest(floater, List.of(monday.plusDays(i)), "Urgent", true));

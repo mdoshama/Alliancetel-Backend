@@ -72,7 +72,12 @@ public class WeekRequests {
      * @param phone         their phone number (managers and admins call people who haven't picked), or null
      */
     public record PersonStatus(Long employeeId, String name, String homeStoreName, State state, List<LocalDate> dates,
-            int daysOffNeeded, int daysOffAsked, String phone) {
+            int daysOffNeeded, int daysOffAsked, String phone,
+            /**
+             * Only the days they asked for themselves (a normal request or an emergency, still standing): not their
+             * regular day, not a day the system picked, not a day a manager gave them.
+             */
+            List<LocalDate> askedDates) {
 
         /** Days off still to be asked for or given. */
         public int stillNeeded() {
@@ -437,7 +442,8 @@ public class WeekRequests {
                 return new PersonStatus(e.getId(), e.getFullName(),
                         e.getHomeStore() == null ? null : e.getHomeStore().getName(), State.FULL_WEEK,
                         all.stream().filter(r -> r.getStatus() != DayOffStatus.REJECTED)
-                                .map(DayOffRequest::getOffDate).sorted().toList(), 0, asked, e.getPhone());
+                                .map(DayOffRequest::getOffDate).sorted().toList(), 0, asked, e.getPhone(),
+                        askedDates(all));
             }
             // Regular days that aren't in the requests yet (the week hasn't been opened): they're given at generate.
             List<LocalDate> planned = plannedRegular(e, week, all);
@@ -463,8 +469,19 @@ public class WeekRequests {
             // turned down, a day is held for them again).
             return new PersonStatus(e.getId(), e.getFullName(),
                     e.getHomeStore() == null ? null : e.getHomeStore().getName(), state, dates,
-                    usualDaysOff(e, week), dates.size(), e.getPhone());
+                    usualDaysOff(e, week), dates.size(), e.getPhone(), askedDates(all));
         }).toList();
+    }
+
+    /** The days someone asked for themselves: requests and emergencies still standing, nothing given to them. */
+    private static List<LocalDate> askedDates(List<DayOffRequest> theirs) {
+        return theirs.stream()
+                .filter(r -> r.getStatus() != DayOffStatus.REJECTED && !r.isReserved())
+                .filter(r -> {
+                    String source = ScheduleService.offSource(r);
+                    return "REQUESTED".equals(source) || "EMERGENCY".equals(source);
+                })
+                .map(DayOffRequest::getOffDate).sorted().toList();
     }
 
     /**

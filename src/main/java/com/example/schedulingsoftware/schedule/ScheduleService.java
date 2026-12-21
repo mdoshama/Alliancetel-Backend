@@ -193,8 +193,13 @@ public class ScheduleService {
         if (borrowedRepository.existsByEmployeeIdAndWorkDate(employeeId, date)) {
             throw new BusinessRuleException(person.getFirstName() + " is already covering another store that day.");
         }
+        if (!person.getArea().isActive()) {
+            throw new BusinessRuleException(person.getFirstName() + "'s area isn't in use.");
+        }
+        // Only someone who is available: not off that day (on their own schedule, or a day off they have).
         if (homeDay(person, date) == DayType.OFF) {
-            throw new BusinessRuleException(person.getFirstName() + " is off that day in " + person.getArea().getName() + ".");
+            throw new BusinessRuleException(person.getFirstName() + " is off that day in " + person.getArea().getName()
+                    + ", so they can't be brought in.");
         }
         BorrowedShift b = new BorrowedShift();
         b.setEmployee(person);
@@ -224,23 +229,47 @@ public class ScheduleService {
         return employeeRepository.findAll().stream()
                 .filter(e -> e.isStoreStaff() && e.getArea() != null && e.getArea().isActive()
                         && !e.getArea().getId().equals(areaId))
-                .map(e -> new ScheduleDtos.BorrowCandidate(e.getId(), e.getFullName(), e.getArea().getName(),
-                        e.getHomeStore() == null ? null : e.getHomeStore().getName(), homeDay(e, date),
-                        taken.contains(e.getId()), e.isUniversalFloater()))
-                .sorted(Comparator.comparing((ScheduleDtos.BorrowCandidate c) -> !c.universalFloater())
+                .map(e -> {
+                    DayType day = homeDay(e, date);
+                    boolean covering = taken.contains(e.getId());
+                    return new ScheduleDtos.BorrowCandidate(e.getId(), e.getFullName(), e.getArea().getName(),
+                            e.getHomeStore() == null ? null : e.getHomeStore().getName(), day, covering,
+                            e.isUniversalFloater(), e.getEmployeeCode(), e.getPhone(), day != DayType.OFF && !covering);
+                })
+                // The people who can come first (universal floaters ahead: they're meant for this).
+                .sorted(Comparator.comparing((ScheduleDtos.BorrowCandidate c) -> !c.available())
+                        .thenComparing(c -> !c.universalFloater())
                         .thenComparing(ScheduleDtos.BorrowCandidate::areaName, String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(ScheduleDtos.BorrowCandidate::employeeName, String.CASE_INSENSITIVE_ORDER))
                 .toList();
     }
 
-    /** WORK or OFF on the person's own area's week, or null when that week isn't made (or they aren't on it). */
+    /**
+     * WORK or OFF on the person's own area's week. When that week isn't made yet (or they aren't on it): OFF if they
+     * have that day off anyway (a day off given or waiting, or their regular day), otherwise null (nothing known
+     * against them coming).
+     */
     private DayType homeDay(Employee person, LocalDate date) {
-        return scheduleRepository.findByAreaIdAndWeekStart(person.getArea().getId(), DayOffService.weekStart(date))
+        DayType onSchedule = scheduleRepository
+                .findByAreaIdAndWeekStart(person.getArea().getId(), DayOffService.weekStart(date))
                 .flatMap(s -> s.getEntries().stream()
                         .filter(e -> e.getEmployee().getId().equals(person.getId()) && e.getWorkDate().equals(date))
                         .findFirst())
                 .map(e -> e.getType() == DayType.WORK ? DayType.WORK : DayType.OFF)
                 .orElse(null);
+        if (onSchedule != null) {
+            return onSchedule;
+        }
+        DayOffRequest request = dayOffRepository.findByEmployeeIdAndOffDate(person.getId(), date).orElse(null);
+        // A day the system only pencilled in for them (nothing asked, not their regular day) isn't theirs yet.
+        boolean pencilled = request != null && request.isReserved() && !request.isRegular()
+                && request.getStatus() == DayOffStatus.PENDING;
+        if (request != null && request.getStatus() != DayOffStatus.REJECTED && !pencilled) {
+            return DayType.OFF;
+        }
+        boolean regularDay = request == null && person.getRegularDaysOff() != null
+                && person.getRegularDaysOff().contains(date.getDayOfWeek());
+        return regularDay ? DayType.OFF : null;
     }
 
     /** One day someone proposes to change on a week's schedule: Off, or Work (at a store, or wherever they'd be). */
@@ -1151,7 +1180,9 @@ public class ScheduleService {
                 .filter(s -> !SYSTEM_DELETED.equals(s.getSourceHash()))
                 .map(s -> new ScheduleDtos.DraftSummary(s.getId(), s.getKind(), s.getStatus(),
                         (int) s.getEntries().stream().filter(e -> e.getType() == DayType.UNSET).count(),
-                        s.getUpdatedAt(), s.getDraftSavedAt() != null))
+                        s.getUpdatedAt(), s.getDraftSavedAt() != null,
+                        s.getStatus() == ScheduleStatus.PUBLISHED
+                                || s.getEntries().stream().anyMatch(e -> e.getFirstPublishedLabel() != null)))
                 .toList();
     }
 
@@ -2514,7 +2545,8 @@ public class ScheduleService {
                             Math.min(fullWeek.contains(e.getId()) ? 7 : e.getWorkDaysPerWeek(), 7 - closedDays), working, cells,
                             hideStoreRoles ? List.of() : List.copyOf(e.floatStoreIds()), e.isTrainee(),
                             hideStoreRoles || e.getSubArea() == null ? null : e.getSubArea().getId(),
-                            e.isStoreless(), !hideStoreRoles && e.isUniversalFloater());
+                            e.isStoreless(), !hideStoreRoles && e.isUniversalFloater(),
+                            hideStoreRoles ? null : e.getPhone());
                 })
                 .sorted(rowOrder(byEmployee))
                 .toList();
