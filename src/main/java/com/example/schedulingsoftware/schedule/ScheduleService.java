@@ -96,6 +96,11 @@ public class ScheduleService {
         accessPolicy.requireArea(areaId);
         areaService.getArea(areaId);
         CurrentUser user = accessPolicy.current();
+        // Employees see this week and the coming one only: no weeks gone by, nothing further ahead.
+        LocalDate thisWeek = DayOffService.weekStart(LocalDate.now());
+        if (user.seesOwnOnly() && (weekStart.isBefore(thisWeek) || weekStart.isAfter(thisWeek.plusWeeks(1)))) {
+            return Optional.empty();
+        }
         // Employees only see a week once their manager has published it.
         return scheduleRepository.findByAreaIdAndWeekStart(areaId, weekStart)
                 .filter(s -> !user.seesOwnOnly() || s.getStatus() == ScheduleStatus.PUBLISHED)

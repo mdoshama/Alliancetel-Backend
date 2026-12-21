@@ -85,6 +85,15 @@ public class DayOffRequest {
     @org.hibernate.annotations.ColumnDefault("false")
     private boolean afterTakenBack;
 
+    /**
+     * The person hasn't been told how this day was decided yet: that week's schedule wasn't published when it was
+     * decided (approved, turned down, or taken back on the schedule), and until it is the schedule maker can still
+     * change everything. They're told when the week is published, with whatever the decision is by then.
+     */
+    @Column(nullable = false)
+    @org.hibernate.annotations.ColumnDefault("false")
+    private boolean decisionUnsent;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private DayOffStatus status = DayOffStatus.PENDING;

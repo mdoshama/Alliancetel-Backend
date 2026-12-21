@@ -109,8 +109,10 @@ class DayOffApprovalIntegrationTest {
         assertEquals(DayOffStatus.REJECTED, takenBack.getStatus(), "she works it: the day off is taken back");
         assertEquals(DayOffStatus.APPROVED, takenBack.getPreviousStatus());
         assertTrue(ScheduleService.wasTakenBack(takenBack), takenBack.getDecisionChangeReason());
-        assertTrue(notifications.findAll().stream().anyMatch(n -> n.getEmployee().getId().equals(anna)
-                && n.getPreview() != null && n.getPreview().contains("was changed")), "she's told");
+        // The week is still a draft: the manager can change anything, so she isn't told until it's published.
+        assertTrue(notifications.findAll().stream().noneMatch(n -> n.getEmployee().getId().equals(anna)
+                && n.getPreview() != null && n.getPreview().contains("was changed")), "not told on a draft");
+        assertTrue(takenBack.isDecisionUnsent(), "she's told when the week is published");
 
         // The manager changes their mind: Off again gives her the day back.
         assertEquals(DayType.REQUESTED_OFF, day(scheduleService.updateEntry(after.id(), entry, DayType.OFF, null), anna,

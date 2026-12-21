@@ -98,7 +98,9 @@ class EmailIntegrationTest {
 
     @Test
     void dayOffDecisionsAndAnnouncementsAreEmailedToo() {
-        // Emergencies are decided by a manager, and the person hears about it.
+        // Emergencies are decided by a manager, and the person hears about it (on a published week, straight away).
+        scheduleService.publish(scheduleService.generate(area, monday).id());
+        notifications.deleteAll();
         Long r = dayOffService.create(new CreateDayOffRequest(ana, List.of(monday.plusDays(2)), "Urgent", true)).getFirst().id();
         dayOffService.approve(r, "Have fun");
         Notification decision = to(ana).getFirst();

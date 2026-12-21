@@ -113,6 +113,24 @@ class AccessRulesIntegrationTest {
     }
 
     @Test
+    void employeesSeeThisWeekAndTheComingOneOnly() {
+        java.time.LocalDate thisMonday = com.example.schedulingsoftware.dayoff.DayOffService.weekStart(java.time.LocalDate.now());
+        // An admin makes the weeks (a week gone by is locked for managers).
+        TestUsers.signInAsAdmin();
+        for (java.time.LocalDate week : List.of(thisMonday.minusWeeks(1), thisMonday, thisMonday.plusWeeks(1), thisMonday.plusWeeks(2))) {
+            scheduleService.publish(scheduleService.generate(sanDiego, week).id());
+        }
+        TestUsers.signInAs(sdManager, Role.MANAGER, sanDiego);
+        assertTrue(scheduleService.find(sanDiego, thisMonday.minusWeeks(1)).isPresent(), "managers still see past weeks");
+
+        TestUsers.signInAs(sdEmployee, Role.EMPLOYEE, sanDiego);
+        assertTrue(scheduleService.find(sanDiego, thisMonday.minusWeeks(1)).isEmpty(), "a week gone by is hidden");
+        assertTrue(scheduleService.find(sanDiego, thisMonday).isPresent(), "this week");
+        assertTrue(scheduleService.find(sanDiego, thisMonday.plusWeeks(1)).isPresent(), "the coming week, once published");
+        assertTrue(scheduleService.find(sanDiego, thisMonday.plusWeeks(2)).isEmpty(), "nothing further ahead");
+    }
+
+    @Test
     void managerApprovesTheirOwnDayOff() {
         TestUsers.signInAs(sdManager, Role.MANAGER, sanDiego);
         // Their normal day first: asking for yourself, an emergency is only for a week that's full.

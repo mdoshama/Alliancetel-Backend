@@ -15,9 +15,13 @@ import org.springframework.stereotype.Service;
 
 import com.example.schedulingsoftware.area.Area;
 import com.example.schedulingsoftware.dayoff.DayOffRequest;
+import com.example.schedulingsoftware.dayoff.DayOffRequestRepository;
+import com.example.schedulingsoftware.dayoff.DayOffStatus;
 import com.example.schedulingsoftware.employee.Employee;
 import com.example.schedulingsoftware.schedule.DayType;
 import com.example.schedulingsoftware.schedule.ScheduleEntry;
+import com.example.schedulingsoftware.schedule.ScheduleStatus;
+import com.example.schedulingsoftware.schedule.WeeklyScheduleRepository;
 import com.example.schedulingsoftware.schedule.WeeklySchedule;
 import com.example.schedulingsoftware.store.Store;
 import com.example.schedulingsoftware.store.StoreDayHours;
@@ -58,6 +62,8 @@ public class ScheduleNotifier {
     private final WhatsAppSettings settings;
     private final SmsSettings smsSettings;
     private final com.example.schedulingsoftware.employee.EmployeeRepository employeeRepository;
+    private final WeeklyScheduleRepository scheduleRepository;
+    private final DayOffRequestRepository dayOffRepository;
 
     /** Sent once when someone agrees to texts (the opt-in confirmation carriers expect); fits one SMS part. */
     public static final String SMS_OPT_IN_TEXT = "AllianceTel Enterprise: You're signed up for work schedule texts. "
@@ -77,6 +83,41 @@ public class ScheduleNotifier {
             }
         });
         snapshot(schedule);
+        sendHeldDecisions(schedule);
+    }
+
+    // ---------- Day-off decisions wait for the week to be published ----------
+
+    /**
+     * Until a week is published its schedule is the schedule maker's to change freely, so nobody is told how their
+     * day off was decided yet: the decision is marked as not sent, and goes out when the week is published. On a
+     * published week (and for someone with no area) they're told straight away.
+     */
+    private boolean heldUntilPublished(DayOffRequest request) {
+        Area area = request.getEmployee().getArea();
+        LocalDate week = request.getOffDate().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+        boolean published = area == null || scheduleRepository.findByAreaIdAndWeekStart(area.getId(), week)
+                .map(w -> w.getStatus() == ScheduleStatus.PUBLISHED).orElse(false);
+        request.setDecisionUnsent(!published);
+        return !published;
+    }
+
+    /**
+     * The week was just published: everyone whose day off was decided while it was being made is told now, with the
+     * decision as it stands. Only days they know about: ones they asked for, and their regular day when they lost it
+     * (a day the system picked that never reached them is skipped).
+     */
+    private void sendHeldDecisions(WeeklySchedule schedule) {
+        for (DayOffRequest r : dayOffRepository.findUnsentDecisions(schedule.getArea().getId(), schedule.getWeekStart(),
+                schedule.getWeekEnd())) {
+            r.setDecisionUnsent(false);
+            boolean asked = !r.isReserved();
+            if (r.getStatus() == DayOffStatus.APPROVED && asked) {
+                tellDecision(r, true, r.getReviewNote());
+            } else if (r.getStatus() == DayOffStatus.REJECTED && (asked || r.isRegular())) {
+                tellDecision(r, false, r.getDecisionChangeReason() != null ? r.getDecisionChangeReason() : r.getReviewNote());
+            }
+        }
     }
 
     /**
@@ -92,8 +133,15 @@ public class ScheduleNotifier {
         snapshot(schedule);
     }
 
-    /** Tells the person their day-off request was approved or rejected. */
+    /** Tells the person their day-off request was approved or rejected (once that week is published). */
     public void dayOffDecided(DayOffRequest request, boolean approved, String note) {
+        if (heldUntilPublished(request)) {
+            return;
+        }
+        tellDecision(request, approved, note);
+    }
+
+    private void tellDecision(DayOffRequest request, boolean approved, String note) {
         Employee e = request.getEmployee();
         String when = day(request.getOffDate(), true);
         String result = approved ? "approved" : "not approved";
@@ -110,6 +158,9 @@ public class ScheduleNotifier {
 
     /** Tells the person a decision already made on their day off was changed, and why. */
     public void dayOffDecisionChanged(DayOffRequest request, boolean nowApproved, String reason) {
+        if (heldUntilPublished(request)) {
+            return;
+        }
         Employee e = request.getEmployee();
         String when = day(request.getOffDate(), true);
         String result = nowApproved ? "changed to approved" : "changed to not approved";
@@ -127,6 +178,9 @@ public class ScheduleNotifier {
      * emergency.
      */
     public void dayOffTakenBack(DayOffRequest request, LocalDate newDayOff) {
+        if (heldUntilPublished(request)) {
+            return;
+        }
         Employee e = request.getEmployee();
         String when = day(request.getOffDate(), true);
         String result = "changed by your manager";

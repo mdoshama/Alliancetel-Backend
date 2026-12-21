@@ -218,8 +218,9 @@ class Phase1ScenarioTest {
         assertEquals(DayOffStatus.REJECTED, requests.findById(first.id()).orElseThrow().getStatus(), "REQ 7.9");
         assertTrue(dashboard(sec).stream().anyMatch(r -> r.date().equals(day(DayOfWeek.MONDAY))
                 && r.status() == DayOffStatus.REJECTED), "REQ 5 declined shows as declined, not approved");
-        assertTrue(notifications.findAll().stream().anyMatch(n -> n.getEmployee().getId().equals(sec)),
-                "REQ 5 employee is notified of the decision");
+        // The week isn't published yet, so the decision waits: they're told when the schedule is published.
+        assertTrue(requests.findById(first.id()).orElseThrow().isDecisionUnsent(),
+                "REQ 5 employee is notified of the decision once the week is published");
 
         // 10: another emergency for Monday is allowed after the decline (one a month counts only live ones).
         DayOffResponse again = emergency(sec, DayOfWeek.MONDAY, "Doctor, rebooked");

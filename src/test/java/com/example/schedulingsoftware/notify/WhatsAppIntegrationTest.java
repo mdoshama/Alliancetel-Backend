@@ -162,6 +162,33 @@ class WhatsAppIntegrationTest {
     }
 
     @Test
+    void dayOffDecisionsWaitUntilTheWeekIsPublished() {
+        // No schedule published yet: the schedule maker can still change everything, so nobody is told.
+        LocalDate thu = monday.plusDays(3);
+        Long approved = dayOffService.create(new CreateDayOffRequest(ana, List.of(thu), "Urgent", true)).getFirst().id();
+        dayOffService.approve(approved, "Have fun");
+        Long declined = dayOffService.create(new CreateDayOffRequest(dev, List.of(monday.plusDays(4)), "Urgent", true)).getFirst().id();
+        dayOffService.reject(declined, "Short that day");
+        assertTrue(sentTo(ana).isEmpty(), "nothing about an approved day off before the week is published");
+        assertTrue(sentTo(dev).isEmpty(), "nothing about a declined day off before the week is published");
+
+        // A draft changes nothing: still quiet.
+        ScheduleResponse s = scheduleService.generate(area, monday);
+        assertTrue(sentTo(ana).isEmpty());
+        assertTrue(sentTo(dev).isEmpty());
+
+        // Published: the week goes out, and with it each decision.
+        scheduleService.publish(s.id());
+        assertTrue(sentTo(ana).stream().anyMatch(n -> n.getKind() == NotificationKind.WEEK_PUBLISHED));
+        List<Notification> anaDecision = sentTo(ana).stream().filter(n -> n.getKind() == NotificationKind.DAY_OFF_DECISION).toList();
+        assertEquals(1, anaDecision.size(), "told once, at publish");
+        assertTrue(anaDecision.getFirst().getPreview().contains("was approved"), anaDecision.getFirst().getPreview());
+        List<Notification> devDecision = sentTo(dev).stream().filter(n -> n.getKind() == NotificationKind.DAY_OFF_DECISION).toList();
+        assertEquals(1, devDecision.size(), "told once, at publish");
+        assertTrue(devDecision.getFirst().getPreview().contains("was not approved"), devDecision.getFirst().getPreview());
+    }
+
+    @Test
     void dayOffDecisionsGoToThePersonWhoAsked() {
         ScheduleResponse s = scheduleService.generate(area, monday);
         scheduleService.publish(s.id());

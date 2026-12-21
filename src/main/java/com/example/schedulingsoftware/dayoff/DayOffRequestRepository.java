@@ -62,6 +62,15 @@ public interface DayOffRequestRepository
             @Param("from") LocalDate from, @Param("to") LocalDate to,
             @Param("statuses") Collection<DayOffStatus> statuses);
 
+    /** Days whose decision the person hasn't been told yet (the week wasn't published when it was decided). */
+    @Query("""
+            select r from DayOffRequest r join fetch r.employee e
+            where e.area.id = :areaId and r.decisionUnsent = true and r.offDate between :from and :to
+            order by r.offDate
+            """)
+    List<DayOffRequest> findUnsentDecisions(@Param("areaId") Long areaId, @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
     @Query("""
             select r from DayOffRequest r join fetch r.employee e
             where e.area.id = :areaId and r.status = :status and r.offDate between :from and :to
