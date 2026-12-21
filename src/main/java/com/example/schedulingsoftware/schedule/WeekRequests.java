@@ -91,7 +91,13 @@ public class WeekRequests {
     public record Status(LocalDate weekStart, int total, int sent, List<PersonStatus> missing,
             List<PersonStatus> denied, List<PersonStatus> fewer, List<PersonStatus> reserved,
             List<PersonStatus> others, boolean requestsOpen, Capacity capacity, List<PersonStatus> fullWeek,
-            List<PersonStatus> regular) {
+            List<PersonStatus> regular,
+            /**
+             * People with nothing to ask for this week: every store is closed on a day (a holiday) and that day is
+             * their day off. They aren't waited for and aren't in the other lists or the totals; they're listed so the
+             * schedule maker still sees everyone. {@code dates} are the closed days.
+             */
+            List<PersonStatus> holidayOnly) {
     }
 
     /**
@@ -135,8 +141,18 @@ public class WeekRequests {
                 .filter(p -> p.stillNeeded() == 0).toList();
         List<PersonStatus> full = people.stream().filter(p -> p.state() == State.FULL_WEEK).toList();
         List<PersonStatus> regular = people.stream().filter(p -> p.state() == State.REGULAR).toList();
+        // In a holiday week, the people whose day off is the holiday itself (left out above: nothing to ask for).
+        Set<Long> listed = people.stream().map(PersonStatus::employeeId).collect(Collectors.toSet());
+        List<LocalDate> closed = closedDates(areaId, week).stream().sorted().toList();
+        List<PersonStatus> holidayOnly = closed.isEmpty() ? List.of()
+                : staff(areaId).stream().filter(WeekRequests::needsDayOff).filter(e -> !listed.contains(e.getId()))
+                        .map(e -> new PersonStatus(e.getId(), e.getFullName(),
+                                e.getHomeStore() == null ? null : e.getHomeStore().getName(), State.MISSING, closed, 0,
+                                0, e.getPhone(), List.of()))
+                        .toList();
         return new Status(week, people.size(), people.size() - missing.size() - reserved.size(), missing, denied,
-                fewer, reserved, others, portal.isOpenFor(week, areaRepository.findById(areaId).orElse(null)), capacity(areaId, week), full, regular);
+                fewer, reserved, others, portal.isOpenFor(week, areaRepository.findById(areaId).orElse(null)),
+                capacity(areaId, week), full, regular, holidayOnly);
     }
 
     /** See {@link Capacity}. */
