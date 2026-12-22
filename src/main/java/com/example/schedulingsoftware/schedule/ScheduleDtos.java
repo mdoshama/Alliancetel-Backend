@@ -112,7 +112,18 @@ public final class ScheduleDtos {
              * Changed after the week was first published: what the day was then ("Oceanside 10am–8pm", "Off").
              * Null when unchanged. Everyone sees it, so nobody misses a change made mid-week.
              */
-            String changedFrom) {
+            String changedFrom,
+            /**
+             * Operations people: every store they go to on this work day, in order (any number, any area). Empty
+             * for everyone else and on days off.
+             */
+            List<com.example.schedulingsoftware.ops.OpsDtos.StopRef> visits,
+            /**
+             * Operations people's task list that day: how many are done, out of how many. Only for the people who
+             * make the schedule (the tasks themselves are never on it); null otherwise or when there is no task.
+             */
+            Integer tasksDone,
+            Integer tasksTotal) {
     }
 
     /** Operations people: the store they visit on a work day; null clears it. */
@@ -300,7 +311,7 @@ public final class ScheduleDtos {
             boolean universalFloater,
             /** NTID and phone, so the schedule maker can find them by either. */
             String employeeCode, String phone,
-            /** Free to come that day: not off (on their schedule, or a day off they have), not covering elsewhere. */
+            /** Can be brought in that day: anyone not already covering elsewhere (someone off at home can come). */
             boolean available) {
     }
 

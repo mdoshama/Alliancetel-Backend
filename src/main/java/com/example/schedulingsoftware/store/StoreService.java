@@ -36,6 +36,8 @@ public class StoreService {
     private final AreaService areaService;
     private final AccessPolicy accessPolicy;
     private final com.example.schedulingsoftware.area.SubAreaService subAreaService;
+    private final com.example.schedulingsoftware.ops.OpsStopRepository opsStops;
+    private final com.example.schedulingsoftware.ops.OpsTaskRepository opsTasks;
 
     /** Sets the store's sub area from a request: 0 clears it, null keeps it (dropped if the store changed area). */
     private void applySubArea(Store store, Long subAreaId) {
@@ -144,7 +146,8 @@ public class StoreService {
     public void delete(Long id) {
         Store store = getStore(id);
         accessPolicy.requireAreaAdmin(store.getArea().getId());
-        if (employeeRepository.existsByHomeStoreId(id) || entryRepository.existsByStoreId(id)) {
+        if (employeeRepository.existsByHomeStoreId(id) || entryRepository.existsByStoreId(id)
+                || opsStops.existsByStoreId(id) || opsTasks.existsByStoreId(id)) {
             throw new BusinessRuleException(store.getName()
                     + " has employees or schedule history. Deactivate it instead of deleting.");
         }

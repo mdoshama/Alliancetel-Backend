@@ -85,6 +85,7 @@ public class ScheduleService {
     private final FullWeekRepository fullWeeks;
     private final PastWeekLock pastWeekLock;
     private final com.example.schedulingsoftware.dayoff.EmergencyHold emergencyHold;
+    private final com.example.schedulingsoftware.ops.OpsService opsService;
 
     /** Generating waits until everyone has sent their day-off request for the week (or been given a day off). */
     @org.springframework.beans.factory.annotation.Value("${alliancetel.scheduling.require-requests-before-generate:true}")
@@ -196,11 +197,8 @@ public class ScheduleService {
         if (!person.getArea().isActive()) {
             throw new BusinessRuleException(person.getFirstName() + "'s area isn't in use.");
         }
-        // Only someone who is available: not off that day (on their own schedule, or a day off they have).
-        if (homeDay(person, date) == DayType.OFF) {
-            throw new BusinessRuleException(person.getFirstName() + " is off that day in " + person.getArea().getName()
-                    + ", so they can't be brought in.");
-        }
+        // Someone who is off that day at home can be brought in too: it's the schedule maker's call. Their own
+        // schedule keeps the day off and says where they are covering.
         BorrowedShift b = new BorrowedShift();
         b.setEmployee(person);
         b.setStore(store);
@@ -220,7 +218,10 @@ public class ScheduleService {
         borrowedRepository.delete(b);
     }
 
-    /** Store staff of every other area, A to Z by area then name, with what their own schedule has that day. */
+    /**
+     * Store staff of every other area with what their own schedule has that day: people working first, then people
+     * who are off (they can be brought in as well), A to Z by area then name.
+     */
     @Transactional(readOnly = true)
     public List<ScheduleDtos.BorrowCandidate> borrowCandidates(Long areaId, LocalDate date) {
         accessPolicy.requireManagerOf(areaId);
@@ -234,10 +235,12 @@ public class ScheduleService {
                     boolean covering = taken.contains(e.getId());
                     return new ScheduleDtos.BorrowCandidate(e.getId(), e.getFullName(), e.getArea().getName(),
                             e.getHomeStore() == null ? null : e.getHomeStore().getName(), day, covering,
-                            e.isUniversalFloater(), e.getEmployeeCode(), e.getPhone(), day != DayType.OFF && !covering);
+                            // Off at home can still come (shown as off, so the schedule maker knows); covering elsewhere can't.
+                            e.isUniversalFloater(), e.getEmployeeCode(), e.getPhone(), !covering);
                 })
                 // The people who can come first (universal floaters ahead: they're meant for this).
                 .sorted(Comparator.comparing((ScheduleDtos.BorrowCandidate c) -> !c.available())
+                        .thenComparing(c -> c.day() == DayType.OFF)
                         .thenComparing(c -> !c.universalFloater())
                         .thenComparing(ScheduleDtos.BorrowCandidate::areaName, String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(ScheduleDtos.BorrowCandidate::employeeName, String.CASE_INSENSITIVE_ORDER))
@@ -285,7 +288,10 @@ public class ScheduleService {
                         .findFirst())
                 .map(e -> e.getType() != DayType.WORK ? "Off"
                         : e.getStore() != null ? e.getStore().getName()
-                                : e.getVisitStore() != null ? "Visit " + e.getVisitStore().getName() : "Work")
+                                : e.getEmployee().isStoreless()
+                                        ? opsService.firstStore(employeeId, date).map(v -> "Visit " + v.getName())
+                                                .orElse("Work")
+                                        : "Work")
                 .orElse(null);
     }
 
@@ -308,8 +314,12 @@ public class ScheduleService {
                     .orElseThrow(() -> new BusinessRuleException("Someone in this draft is no longer on the schedule."));
             if (entry.getEmployee().isStoreless() && d.type() == DayType.WORK && d.storeId() != null) {
                 // Operations and Trainers have no store: a store on their work day is a visit.
+                // It is added to the stores they already go to that day.
                 updateEntry(schedule.getId(), entry.getId(), DayType.WORK, null);
-                setVisit(schedule.getId(), entry.getId(), d.storeId());
+                Store visit = storeRepository.findById(d.storeId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Store", d.storeId()));
+                opsService.requireVisitable(entry.getEmployee(), visit);
+                opsService.addStop(entry.getEmployee(), entry.getWorkDate(), visit);
             } else {
                 updateEntry(schedule.getId(), entry.getId(), d.type(), d.type() == DayType.WORK ? d.storeId() : null);
             }
@@ -575,18 +585,12 @@ public class ScheduleService {
             throw new BusinessRuleException(person.getFirstName() + " isn't working that day.");
         }
         if (storeId == null) {
-            entry.setVisitStore(null);
+            opsService.setStops(person, entry.getWorkDate(), List.of());
         } else {
             Store store = storeRepository.findById(storeId)
                     .orElseThrow(() -> new ResourceNotFoundException("Store", storeId));
-            // Operations and Trainers go to any store in any area. A manager acting as Operations: a store of this
-            // schedule's area, or of another area they manage (Market Managers).
-            Long storeArea = store.getArea().getId();
-            if (!store.isActive() || !(person.isRoaming() || storeArea.equals(schedule.getArea().getId())
-                    || person.managedAreaIds().contains(storeArea))) {
-                throw new BusinessRuleException(store.getName() + " can't be visited from this schedule.");
-            }
-            entry.setVisitStore(store);
+            opsService.requireVisitable(person, store);
+            opsService.setStops(person, entry.getWorkDate(), List.of(store));
         }
         if (schedule.getStatus() == ScheduleStatus.DRAFT) {
             schedule.setUpdatedAt(Instant.now());
@@ -2505,6 +2509,16 @@ public class ScheduleService {
         // for managers and admins.
         boolean plainDaysOff = me.seesOwnOnly();
 
+        // Operations people: the stores they go to each day (as many as the schedule maker gave them), and for the
+        // people who make the schedule how far along each day's task list is. Tasks themselves stay off the schedule.
+        Set<Long> storelessIds = byEmployee.values().stream().map(entries -> entries.getFirst().getEmployee())
+                .filter(Employee::isStoreless).map(Employee::getId).collect(Collectors.toSet());
+        Map<String, List<Store>> opsStores = opsService.storesByDay(storelessIds, schedule.getWeekStart(),
+                schedule.getWeekEnd());
+        Map<String, int[]> opsTasks = me.manages(schedule.getArea().getId())
+                ? opsService.taskCounts(storelessIds, schedule.getWeekStart(), schedule.getWeekEnd())
+                : Map.of();
+
         List<EmployeeRow> rows = byEmployee.values().stream()
                 .map(entries -> {
                     Employee e = entries.getFirst().getEmployee();
@@ -2529,12 +2543,16 @@ public class ScheduleService {
                                                     "REQUESTED")
                                             : null,
                                     changedFromSystem(schedule, x),
-                                    x.getVisitStore() == null ? null : x.getVisitStore().getId(),
-                                    x.getVisitStore() == null ? null : x.getVisitStore().getName(),
-                                    x.getVisitStore() == null ? null : x.getVisitStore().getDisplayColor(),
-                                    x.getType() == DayType.WORK
-                                            ? lentOut.get(x.getEmployee().getId() + "|" + x.getWorkDate()) : null,
-                                    changedSincePublished(x)))
+                                    firstVisit(opsStores, x) == null ? null : firstVisit(opsStores, x).getId(),
+                                    firstVisit(opsStores, x) == null ? null : firstVisit(opsStores, x).getName(),
+                                    firstVisit(opsStores, x) == null ? null : firstVisit(opsStores, x).getDisplayColor(),
+                                    // Also on a day off: someone off at home can be brought to another area.
+                                    lentOut.get(x.getEmployee().getId() + "|" + x.getWorkDate()),
+                                    changedSincePublished(x),
+                                    visitsOf(opsStores, x).stream()
+                                            .map(com.example.schedulingsoftware.ops.OpsService::stopRef).toList(),
+                                    opsTasks.containsKey(dayKey(x)) ? opsTasks.get(dayKey(x))[0] : null,
+                                    opsTasks.containsKey(dayKey(x)) ? opsTasks.get(dayKey(x))[1] : null))
                             .toList();
                     int working = (int) cells.stream().filter(c -> c.type() == DayType.WORK).count();
                     Store home = e.getHomeStore();
@@ -2576,15 +2594,7 @@ public class ScheduleService {
         }
 
         // Operations and Trainers of other areas who visit one of this area's stores this week.
-        List<ScheduleDtos.Visitor> visitors = entryRepository
-                .findVisitorsFrom(schedule.getArea().getId(), schedule.getWeekStart(), schedule.getWeekEnd()).stream()
-                .filter(v -> !me.seesOwnOnly() || v.getSchedule().getStatus() == ScheduleStatus.PUBLISHED)
-                .sorted(Comparator.comparing(ScheduleEntry::getWorkDate)
-                        .thenComparing(v -> v.getEmployee().getFullName(), String.CASE_INSENSITIVE_ORDER))
-                .map(v -> new ScheduleDtos.Visitor(v.getEmployee().getId(), v.getEmployee().getFullName(),
-                        v.getEmployee().getRole(), v.getSchedule().getArea().getName(), v.getWorkDate(),
-                        v.getVisitStore().getId(), v.getVisitStore().getName(), v.getVisitStore().getDisplayColor()))
-                .toList();
+        List<ScheduleDtos.Visitor> visitors = visitors(schedule, me);
 
         return new ScheduleResponse(
                 schedule.getId(),
@@ -2626,27 +2636,65 @@ public class ScheduleService {
                         .toList());
     }
 
+    private static String dayKey(ScheduleEntry entry) {
+        return com.example.schedulingsoftware.ops.OpsService.key(entry.getEmployee().getId(), entry.getWorkDate());
+    }
+
+    /** The stores an Operations person goes to on a day they work (none on a day off). */
+    private static List<Store> visitsOf(Map<String, List<Store>> opsStores, ScheduleEntry entry) {
+        return entry.getType() == DayType.WORK ? opsStores.getOrDefault(dayKey(entry), List.of()) : List.of();
+    }
+
+    private static Store firstVisit(Map<String, List<Store>> opsStores, ScheduleEntry entry) {
+        List<Store> visits = visitsOf(opsStores, entry);
+        return visits.isEmpty() ? null : visits.getFirst();
+    }
+
+    /**
+     * Operations and Trainers of other areas who go to one of this area's stores this week: one line per store and
+     * day, on the days they work on their own area's schedule (for employees, once that week is published).
+     */
+    private List<ScheduleDtos.Visitor> visitors(WeeklySchedule schedule, CurrentUser me) {
+        List<com.example.schedulingsoftware.ops.OpsStop> stops = opsService.visitsInto(schedule.getArea().getId(),
+                schedule.getWeekStart(), schedule.getWeekEnd());
+        if (stops.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> people = stops.stream().map(v -> v.getEmployee().getId()).collect(Collectors.toSet());
+        Map<String, ScheduleEntry> homeDays = new HashMap<>();
+        entryRepository.findMainDays(people, schedule.getWeekStart(), schedule.getWeekEnd())
+                .forEach(e -> homeDays.put(dayKey(e), e));
+        return stops.stream()
+                .filter(v -> {
+                    ScheduleEntry home = homeDays.get(
+                            com.example.schedulingsoftware.ops.OpsService.key(v.getEmployee().getId(), v.getWorkDate()));
+                    return home != null && home.getType() == DayType.WORK && home.getEmployee().isStoreless()
+                            && (!me.seesOwnOnly() || home.getSchedule().getStatus() == ScheduleStatus.PUBLISHED);
+                })
+                .sorted(Comparator.comparing(com.example.schedulingsoftware.ops.OpsStop::getWorkDate)
+                        .thenComparing(v -> v.getEmployee().getFullName(), String.CASE_INSENSITIVE_ORDER))
+                .map(v -> new ScheduleDtos.Visitor(v.getEmployee().getId(), v.getEmployee().getFullName(),
+                        v.getEmployee().getRole(),
+                        v.getEmployee().getArea() == null ? null : v.getEmployee().getArea().getName(),
+                        v.getWorkDate(), v.getStore().getId(), v.getStore().getName(),
+                        v.getStore().getDisplayColor()))
+                .toList();
+    }
+
     /**
      * Operations people are never placed at a store. Wherever a change put one of them at a store (a swap, a drag onto
-     * a store), that store becomes the one they are visiting that day; days off have no visit. Anyone else has none.
+     * a store), that store is added to the stores they go to that day. Their stores are kept apart from the
+     * schedule (see OpsService), so they stay put when a day or the whole week is rebuilt.
      */
-    private static void settleStoreless(ScheduleEntry entry) {
-        if (!entry.getEmployee().isStoreless()) {
-            if (entry.getVisitStore() != null) {
-                entry.setVisitStore(null);
-            }
+    private void settleStoreless(ScheduleEntry entry) {
+        if (!entry.getEmployee().isStoreless() || entry.getStore() == null) {
             return;
         }
-        if (entry.getStore() != null) {
-            if (entry.getType() == DayType.WORK) {
-                entry.setVisitStore(entry.getStore());
-            }
-            entry.setStore(null);
-            entry.setAutoAssigned(false);
+        if (entry.getType() == DayType.WORK) {
+            opsService.addStop(entry.getEmployee(), entry.getWorkDate(), entry.getStore());
         }
-        if (entry.getType() != DayType.WORK && entry.getVisitStore() != null) {
-            entry.setVisitStore(null);
-        }
+        entry.setStore(null);
+        entry.setAutoAssigned(false);
     }
 
     /** Head count per store per day, including any inactive store still on the schedule and unassigned work days. */

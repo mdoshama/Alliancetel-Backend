@@ -51,7 +51,8 @@ public class LiveChangeInterceptor implements HandlerInterceptor {
 
     /** Which screens care about a change at this path; null for anything that doesn't affect what others see. */
     static String topicOf(String path) {
-        if (path.startsWith("/api/schedules")) {
+        // Operations people's stores show on the schedule, and their task progress for the schedule makers.
+        if (path.startsWith("/api/schedules") || path.startsWith("/api/ops")) {
             return "schedule";
         }
         if (path.startsWith("/api/day-off-requests")) {

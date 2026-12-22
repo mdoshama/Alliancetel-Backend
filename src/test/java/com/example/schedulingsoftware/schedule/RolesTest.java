@@ -226,8 +226,6 @@ class RolesTest {
         assertThat(scheduleService.borrowCandidates(area, oliWork.date()))
                 .filteredOn(c -> c.employeeId().equals(oli)).singleElement()
                 .satisfies(c -> assertThat(c.day()).isEqualTo(DayType.WORK));
-        assertThatThrownBy(() -> scheduleService.borrow(here.id(), oli, oliOff.date(), storeA))
-                .isInstanceOf(BusinessRuleException.class);
         assertThatThrownBy(() -> scheduleService.borrow(here.id(), ann, oliWork.date(), storeA))
                 .isInstanceOf(BusinessRuleException.class);
 
@@ -259,7 +257,7 @@ class RolesTest {
     }
 
     @Test
-    void aManagerBringsInOnlySomeoneWhoIsAvailable() {
+    void aManagerBringsInSomeoneEvenOnTheirDayOff() {
         ScheduleResponse here = scheduleService.generate(area, week, true);
         // The other area's week isn't made yet, but Oli already has Tuesday off there.
         LocalDate tuesday = week.plusDays(1);
@@ -267,22 +265,36 @@ class RolesTest {
         dayOffService.create(new com.example.schedulingsoftware.dayoff.DayOffDtos.CreateDayOffRequest(oli,
                 List.of(tuesday), null, false, true));
 
-        // The area's own manager (not only a Market Manager or admin) can bring people in.
+        // The area's own manager (not only a Market Manager or admin) can bring people in, someone who is off too:
+        // they are listed as off, and can still be picked.
         TestUsers.signInAs(manager, Role.MANAGER, area);
         assertThat(scheduleService.borrowCandidates(area, tuesday))
                 .filteredOn(c -> c.employeeId().equals(oli)).singleElement()
                 .satisfies(c -> {
-                    assertThat(c.available()).as("off that day").isFalse();
+                    assertThat(c.day()).as("off that day").isEqualTo(DayType.OFF);
+                    assertThat(c.available()).as("can still be brought in").isTrue();
                     assertThat(c.employeeCode()).isEqualTo("RL-3");
                 });
-        assertThatThrownBy(() -> scheduleService.borrow(here.id(), oli, tuesday, storeA))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("is off that day");
+        ScheduleResponse pulled = scheduleService.borrow(here.id(), oli, tuesday, storeA);
+        assertThat(pulled.borrowed()).singleElement().satisfies(b -> {
+            assertThat(b.employeeId()).isEqualTo(oli);
+            assertThat(b.date()).isEqualTo(tuesday);
+        });
+        // Their own area's schedule keeps the day off, and says where they are that day.
+        TestUsers.signInAsAdmin();
+        ScheduleResponse home = scheduleService.generate(otherArea, week, true);
+        assertThat(row(home, oli).days().get(1)).satisfies(c -> {
+            assertThat(c.type()).isNotEqualTo(DayType.WORK);
+            assertThat(c.lentTo()).isEqualTo("RL A Store · RL Area");
+        });
+        TestUsers.signInAs(manager, Role.MANAGER, area);
 
         assertThat(scheduleService.borrowCandidates(area, wednesday))
                 .filteredOn(c -> c.employeeId().equals(oli)).singleElement()
                 .satisfies(c -> assertThat(c.available()).isTrue());
         ScheduleResponse after = scheduleService.borrow(here.id(), oli, wednesday, storeA);
-        assertThat(after.borrowed()).singleElement().satisfies(b -> assertThat(b.employeeId()).isEqualTo(oli));
+        assertThat(after.borrowed()).filteredOn(b -> b.date().equals(wednesday)).singleElement()
+                .satisfies(b -> assertThat(b.employeeId()).isEqualTo(oli));
         // Already covering here: not available for another store that day.
         assertThat(scheduleService.borrowCandidates(area, wednesday))
                 .filteredOn(c -> c.employeeId().equals(oli)).singleElement()

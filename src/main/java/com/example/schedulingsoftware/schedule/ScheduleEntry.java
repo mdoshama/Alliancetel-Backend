@@ -58,8 +58,9 @@ public class ScheduleEntry {
     private Store store;
 
     /**
-     * Operations people (no store of their own): the store they are visiting on this work day, if they marked one.
-     * It never counts for the store's staffing. Null for everyone else.
+     * No longer used: the stores an Operations person goes to on a day are kept by person and date now (any number
+     * a day, see OpsStop). The column stays so older data can be carried over (OpsVisitUpkeep); it is always null
+     * afterwards.
      */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "visit_store_id")

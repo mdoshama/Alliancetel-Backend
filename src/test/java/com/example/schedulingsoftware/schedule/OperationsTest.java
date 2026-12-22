@@ -163,11 +163,12 @@ class OperationsTest {
         s = scheduleService.updateEntry(s.id(), workDay.entryId(), DayType.WORK, north);
         assertThat(row(s, ops).days().get(index).visitStoreName()).isEqualTo("North");
         assertThat(row(s, ops).days().get(index).storeId()).isNull();
-        // Off and back to work: just Work, no store asked for.
+        // Off: no stores show. Back to work: the stores planned for that day are still there.
         s = scheduleService.updateEntry(s.id(), workDay.entryId(), DayType.OFF, null);
+        assertThat(row(s, ops).days().get(index).visits()).isEmpty();
         s = scheduleService.updateEntry(s.id(), workDay.entryId(), DayType.WORK, null);
         assertThat(row(s, ops).days().get(index).type()).isEqualTo(DayType.WORK);
-        assertThat(row(s, ops).days().get(index).visitStoreId()).isNull();
+        assertThat(row(s, ops).days().get(index).visitStoreName()).isEqualTo("North");
     }
 
     @Test
