@@ -307,7 +307,9 @@ public final class ScheduleDtos {
     public record Borrowed(Long id, Long employeeId, String employeeName, String homeAreaName, LocalDate date,
             Long storeId, String storeName, String storeColor,
             /** Brought in after the week was published (shown as a change). */
-            boolean addedAfterPublish) {
+            boolean addedAfterPublish,
+            /** Their role, so a Market Manager brought in still leads the schedule here in their own color. */
+            Role role) {
     }
 
     /** Bring someone from another area to a store of this schedule's area for a day. */

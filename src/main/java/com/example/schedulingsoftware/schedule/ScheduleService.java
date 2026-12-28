@@ -2632,7 +2632,8 @@ public class ScheduleService {
                                 b.getWorkDate(), b.getStore().getId(), b.getStore().getName(),
                                 b.getStore().getDisplayColor(),
                                 // Brought in after the week was already out: a change people should notice.
-                                schedule.getPublishedAt() != null && b.getCreatedAt().isAfter(schedule.getPublishedAt())))
+                                schedule.getPublishedAt() != null && b.getCreatedAt().isAfter(schedule.getPublishedAt()),
+                                b.getEmployee().getRole()))
                         .toList(),
                 guestDays(schedule, broughtIn, hideStoreRoles));
     }
