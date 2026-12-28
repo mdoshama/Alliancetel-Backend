@@ -55,7 +55,12 @@ final class AreaManagerView {
                 r.dates(), headCount, requests.size(), stores, coverage, gaps, rows, requests, r.kind(), r.blankDays(),
                 // One group: no sub area headings or filters to show.
                 List.of(), r.visitors().stream().filter(v -> storeIds.contains(v.storeId())).toList(),
-                r.borrowed().stream().filter(v -> storeIds.contains(v.storeId())).toList());
+                r.borrowed().stream().filter(v -> storeIds.contains(v.storeId())).toList(),
+                // Only of the people brought into this group's stores.
+                r.guestDays().stream()
+                        .filter(g -> r.borrowed().stream()
+                                .anyMatch(v -> storeIds.contains(v.storeId()) && v.employeeId().equals(g.employeeId())))
+                        .toList());
     }
 
     private static boolean worksAt(DayCell c, Set<Long> storeIds) {

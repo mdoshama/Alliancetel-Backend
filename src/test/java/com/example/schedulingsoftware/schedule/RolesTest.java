@@ -295,6 +295,17 @@ class RolesTest {
         ScheduleResponse after = scheduleService.borrow(here.id(), oli, wednesday, storeA);
         assertThat(after.borrowed()).filteredOn(b -> b.date().equals(wednesday)).singleElement()
                 .satisfies(b -> assertThat(b.employeeId()).isEqualTo(oli));
+        // This area reads the rest of Oli's week too: nothing for the two days here (they are in "borrowed"), and
+        // each other day is either off or a store of their home area.
+        assertThat(after.guestDays()).filteredOn(g -> g.employeeId().equals(oli))
+                .hasSize(5)
+                .noneMatch(g -> g.date().equals(tuesday) || g.date().equals(wednesday))
+                .allSatisfy(g -> {
+                    assertThat(g.off() || g.storeName() != null).isTrue();
+                    if (!g.off()) {
+                        assertThat(g.areaName()).isEqualTo("RL Other");
+                    }
+                });
         // Already covering here: not available for another store that day.
         assertThat(scheduleService.borrowCandidates(area, wednesday))
                 .filteredOn(c -> c.employeeId().equals(oli)).singleElement()

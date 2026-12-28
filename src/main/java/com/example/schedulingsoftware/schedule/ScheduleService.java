@@ -2633,7 +2633,52 @@ public class ScheduleService {
                                 b.getStore().getDisplayColor(),
                                 // Brought in after the week was already out: a change people should notice.
                                 schedule.getPublishedAt() != null && b.getCreatedAt().isAfter(schedule.getPublishedAt())))
-                        .toList());
+                        .toList(),
+                guestDays(schedule, broughtIn, hideStoreRoles));
+    }
+
+    /**
+     * The rest of the week of the people brought into this area: on each day they aren't here, where they work (their
+     * home store, or a store of one more area they cover that day) or that they are off. Both areas then read the
+     * same week for them. Days with nothing decided are left out. People who only see their own schedule get the
+     * home days of published weeks only.
+     */
+    private List<ScheduleDtos.GuestDay> guestDays(WeeklySchedule schedule, List<BorrowedShift> broughtIn,
+            boolean publishedOnly) {
+        Set<Long> people = broughtIn.stream().map(b -> b.getEmployee().getId()).collect(Collectors.toSet());
+        if (people.isEmpty()) {
+            return List.of();
+        }
+        Map<String, ScheduleDtos.GuestDay> days = new HashMap<>();
+        for (ScheduleEntry e : entryRepository.findMainDays(people, schedule.getWeekStart(), schedule.getWeekEnd())) {
+            if (e.getType() == DayType.UNSET
+                    || (publishedOnly && e.getSchedule().getStatus() != ScheduleStatus.PUBLISHED)) {
+                continue;
+            }
+            boolean work = e.getType() == DayType.WORK;
+            Store store = work ? e.getStore() : null;
+            days.put(dayKey(e), new ScheduleDtos.GuestDay(e.getEmployee().getId(), e.getWorkDate(), !work,
+                    store == null ? null : store.getName(), work ? e.getSchedule().getArea().getName() : null,
+                    store == null ? null : store.getDisplayColor()));
+        }
+        // A day they cover a store somewhere wins over their home day; the days here are already in "borrowed".
+        for (BorrowedShift b : borrowedRepository.findByWorkDateBetween(schedule.getWeekStart(), schedule.getWeekEnd())) {
+            Long id = b.getEmployee().getId();
+            if (!people.contains(id)) {
+                continue;
+            }
+            String key = com.example.schedulingsoftware.ops.OpsService.key(id, b.getWorkDate());
+            if (b.getStore().getArea().getId().equals(schedule.getArea().getId())) {
+                days.remove(key);
+            } else {
+                days.put(key, new ScheduleDtos.GuestDay(id, b.getWorkDate(), false, b.getStore().getName(),
+                        b.getStore().getArea().getName(), b.getStore().getDisplayColor()));
+            }
+        }
+        return days.values().stream()
+                .sorted(Comparator.comparing(ScheduleDtos.GuestDay::employeeId)
+                        .thenComparing(ScheduleDtos.GuestDay::date))
+                .toList();
     }
 
     private static String dayKey(ScheduleEntry entry) {

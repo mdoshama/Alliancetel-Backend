@@ -287,7 +287,20 @@ public final class ScheduleDtos {
             /** Operations and Trainers from other areas visiting one of this area's stores this week, by day. */
             List<Visitor> visitors,
             /** People brought in from other areas to cover a store here for a day (they count at that store). */
-            List<Borrowed> borrowed) {
+            List<Borrowed> borrowed,
+            /**
+             * The rest of the week of the people in {@code borrowed}: where they work, or that they are off, on the
+             * days they aren't here, so this area knows too. A day with nothing decided has no line.
+             */
+            List<GuestDay> guestDays) {
+    }
+
+    /**
+     * One day of someone brought in from another area, away from this area: off, or working at a store of another
+     * area (their own, or one more they are covering). {@code storeName} is null for work without a store.
+     */
+    public record GuestDay(Long employeeId, LocalDate date, boolean off, String storeName, String areaName,
+            String storeColor) {
     }
 
     /** Someone from another area covering a store of this area for a day. */
