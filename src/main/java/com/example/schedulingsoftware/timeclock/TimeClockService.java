@@ -1,9 +1,14 @@
 package com.example.schedulingsoftware.timeclock;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.YearMonth;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -57,6 +62,7 @@ public class TimeClockService {
             Role.EMPLOYEE);
 
     private final TimeEntryRepository repository;
+    private final LatePenaltySettingsRepository penaltySettings;
     private final ScheduleEntryRepository shifts;
     private final EmployeeRepository employees;
     private final StoreRepository stores;
@@ -68,13 +74,15 @@ public class TimeClockService {
     private final ZoneId zone;
     private final int graceMinutes;
 
-    public TimeClockService(TimeEntryRepository repository, ScheduleEntryRepository shifts,
+    public TimeClockService(TimeEntryRepository repository, LatePenaltySettingsRepository penaltySettings,
+            ScheduleEntryRepository shifts,
             EmployeeRepository employees, StoreRepository stores, AccessPolicy accessPolicy,
             ScheduleService scheduleService, StoreService storeService, ScheduleNotifier notifier,
             LiveUpdates liveUpdates,
             @Value("${alliancetel.scheduling.zone:America/Los_Angeles}") String zone,
             @Value("${alliancetel.time-clock.grace-minutes:10}") int graceMinutes) {
         this.repository = repository;
+        this.penaltySettings = penaltySettings;
         this.shifts = shifts;
         this.employees = employees;
         this.stores = stores;
@@ -98,6 +106,7 @@ public class TimeClockService {
         LocalDate today = LocalDate.now(zone);
         LocalDate date = requestedDate != null ? requestedDate : today;
         LocalTime now = LocalTime.now(zone).truncatedTo(ChronoUnit.MINUTES);
+        LatePenaltySettings rule = rule();
         Map<Long, TimeEntry> byEmployee = new HashMap<>();
         repository.findForArea(areaId, date, date).forEach(t -> byEmployee.put(t.getEmployee().getId(), t));
         // Everyone's day on the published schedules (work or off), to know who works where and what changed.
@@ -119,12 +128,12 @@ public class TimeClockService {
                 continue;
             }
             if (shift.getType() == DayType.WORK) {
-                rows.add(row(e, shift.getStore(), true, byEmployee.get(e.getId()), date, today, now, shift));
+                rows.add(row(e, shift.getStore(), true, byEmployee.get(e.getId()), date, today, now, shift, rule));
                 placed.add(e.getId());
             } else if (shift.getDayNote() != null) {
                 // Taken off the day (sick, no show...): listed apart, with the reason.
                 TimeEntry t = byEmployee.get(e.getId());
-                out.add(row(e, t != null ? t.getStore() : null, false, t, date, today, now, shift));
+                out.add(row(e, t != null ? t.getStore() : null, false, t, date, today, now, shift, rule));
                 placed.add(e.getId());
             }
         }
@@ -142,7 +151,7 @@ public class TimeClockService {
             if (!placed.contains(e.getId())) {
                 TimeEntry t = byEmployee.get(e.getId());
                 others.add(row(e, t != null ? t.getStore() : e.getHomeStore(), false, t, date, today, now,
-                        dayOf.get(e.getId())));
+                        dayOf.get(e.getId()), rule));
             }
         }
         // Unscheduled people who were clocked in come first.
@@ -153,8 +162,12 @@ public class TimeClockService {
         int late = (int) rows.stream().filter(r -> r.minutesLate() > 0).count();
         int pending = (int) dayOf.values().stream().filter(TimeClockService::unsent).count();
         boolean changeable = !date.isBefore(today) && !dayOf.isEmpty();
-        return new Day(date, date.equals(today), rows.size(), clockedIn, missing, late, canEdit(), graceMinutes, rows,
-                others, canChange(), changeable, pending, out, storeDays(areaId, date, rows));
+        BigDecimal totalPenalty = java.util.stream.Stream.concat(rows.stream(), others.stream())
+                .filter(r -> r.penalty() != null && !r.penaltyWaived()).map(Row::penalty)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new Day(date, date.equals(today), rows.size(), clockedIn, missing, late, canEdit(),
+                rule.getGraceMinutes(), rows, others, canChange(), changeable, pending, out,
+                storeDays(areaId, date, rows), toRule(rule), accessPolicy.current().isAdmin(), totalPenalty);
     }
 
     /** Managers first, then the team, trainees last (as on the schedule). */
@@ -200,14 +213,19 @@ public class TimeClockService {
 
     private Row row(Employee e, Store store, boolean scheduled, TimeEntry t, LocalDate date, LocalDate today,
             LocalTime now, ScheduleEntry day) {
+        return row(e, store, scheduled, t, date, today, now, day, rule());
+    }
+
+    private Row row(Employee e, Store store, boolean scheduled, TimeEntry t, LocalDate date, LocalDate today,
+            LocalTime now, ScheduleEntry day, LatePenaltySettings rule) {
         Store where = t != null && t.getStore() != null ? t.getStore() : store;
         LocalTime opens = opensAt(where, date);
-        int late = 0;
-        if (t != null && opens != null && t.getClockIn().isAfter(opens.plusMinutes(graceMinutes))) {
-            late = (int) Duration.between(opens, t.getClockIn()).toMinutes();
-        }
+        int grace = rule.getGraceMinutes();
+        // Kept from clock-in when it was; older entries are worked out from the times.
+        int late = t == null ? 0
+                : t.getLateMinutes() != null ? t.getLateMinutes() : minutesLate(opens, t.getClockIn(), grace);
         boolean missing = scheduled && t == null && (date.isBefore(today)
-                || (date.equals(today) && (opens == null || now.isAfter(opens.plusMinutes(graceMinutes)))));
+                || (date.equals(today) && (opens == null || now.isAfter(opens.plusMinutes(grace)))));
         Double hours = t != null && t.getClockOut() != null
                 ? Math.round(Duration.between(t.getClockIn(), t.getClockOut()).toMinutes() / 6.0) / 10.0
                 : null;
@@ -221,7 +239,275 @@ public class TimeClockService {
                 e.getRole() == null ? null : e.getRole().name(), e.isTrainee(),
                 e.getArea() == null ? null : e.getArea().getId(),
                 e.getHomeStore() == null ? null : e.getHomeStore().getId(),
-                day == null ? null : day.getDayNote(), day != null && unsent(day));
+                day == null ? null : day.getDayNote(), day != null && unsent(day),
+                t == null ? null : t.getPenalty(), t != null && t.isPenaltyWaived(),
+                t == null ? null : t.getPenaltyNote());
+    }
+
+    // ---------- Late minutes and the penalty ----------
+
+    /** The rule in force. Until an admin sets one: nothing charged, with the configured grace period. */
+    private LatePenaltySettings rule() {
+        return penaltySettings.findById(LatePenaltySettings.ID).orElseGet(() -> {
+            LatePenaltySettings s = new LatePenaltySettings();
+            s.setGraceMinutes(graceMinutes);
+            return s;
+        });
+    }
+
+    private static TimeClockDtos.PenaltyRule toRule(LatePenaltySettings s) {
+        return new TimeClockDtos.PenaltyRule(s.isEnabled(), s.getRatePerMinute(), s.getGraceMinutes(),
+                s.getMaxPerDay(), s.isManagersExempt(), s.isTraineesExempt(), s.getUpdatedBy(), s.getUpdatedAt());
+    }
+
+    /**
+     * Minutes late: on time up to the grace period after the store opens; past it, every minute since opening counts
+     * (grace 10, in at 10:14 when the store opens at 10: 14 minutes).
+     */
+    static int minutesLate(LocalTime opens, LocalTime clockIn, int grace) {
+        if (opens == null || clockIn == null || !clockIn.isAfter(opens.plusMinutes(grace))) {
+            return 0;
+        }
+        return (int) Duration.between(opens, clockIn).toMinutes();
+    }
+
+    /** What that many minutes late cost by the rule; null when nothing is charged. */
+    static BigDecimal penaltyFor(int minutesLate, LatePenaltySettings rule) {
+        if (minutesLate <= 0 || !rule.isEnabled() || rule.getRatePerMinute() == null
+                || rule.getRatePerMinute().signum() <= 0) {
+            return null;
+        }
+        BigDecimal amount = rule.getRatePerMinute().multiply(BigDecimal.valueOf(minutesLate));
+        if (rule.getMaxPerDay() != null && amount.compareTo(rule.getMaxPerDay()) > 0) {
+            amount = rule.getMaxPerDay();
+        }
+        return amount.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static boolean exempt(Employee e, LatePenaltySettings rule) {
+        boolean manager = e.getRole() == Role.MANAGER || e.getRole() == Role.MARKET_MANAGER;
+        return (rule.isManagersExempt() && manager) || (rule.isTraineesExempt() && e.isTrainee());
+    }
+
+    /**
+     * Works out how late the clock-in was and what it costs by the rule in force now, and keeps both on the entry.
+     * Only people on the published schedule that day are charged (someone who came in extra isn't late).
+     */
+    private void settleLateness(TimeEntry t, boolean scheduled) {
+        LatePenaltySettings rule = rule();
+        int late = minutesLate(opensAt(t.getStore(), t.getWorkDate()), t.getClockIn(), rule.getGraceMinutes());
+        t.setLateMinutes(late);
+        t.setPenalty(scheduled && !exempt(t.getEmployee(), rule) ? penaltyFor(late, rule) : null);
+        if (t.getPenalty() == null) {
+            t.setPenaltyWaived(false);
+            t.setPenaltyWaivedBy(null);
+            t.setPenaltyNote(null);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public TimeClockDtos.PenaltyRule penaltyRule() {
+        return toRule(rule());
+    }
+
+    /** Admins set the rule. It applies to clock-ins from now on; what was charged before stays as it was. */
+    @Transactional
+    public TimeClockDtos.PenaltyRule savePenaltyRule(TimeClockDtos.PenaltyRuleRequest request) {
+        CurrentUser user = requireAdmin("Only admins set the late penalty.");
+        LatePenaltySettings s = rule();
+        s.setEnabled(request.enabled());
+        s.setRatePerMinute(request.ratePerMinute().setScale(2, RoundingMode.HALF_UP));
+        s.setGraceMinutes(request.graceMinutes());
+        s.setMaxPerDay(request.maxPerDay() == null || request.maxPerDay().signum() <= 0 ? null
+                : request.maxPerDay().setScale(2, RoundingMode.HALF_UP));
+        s.setManagersExempt(request.managersExempt());
+        s.setTraineesExempt(request.traineesExempt());
+        s.setUpdatedBy(user.fullName());
+        s.setUpdatedAt(Instant.now());
+        log.info("{} set the late penalty: {} per minute after {} minutes, on={}", user.email(),
+                s.getRatePerMinute(), s.getGraceMinutes(), s.isEnabled());
+        return toRule(penaltySettings.save(s));
+    }
+
+    /** Admins excuse one late penalty (it stays on record, not counted), or charge it again. */
+    @Transactional
+    public Row waivePenalty(Long entryId, TimeClockDtos.WaiveRequest request) {
+        CurrentUser user = requireAdmin("Only admins excuse a late penalty.");
+        TimeEntry t = get(entryId);
+        if (t.getPenalty() == null) {
+            throw new BusinessRuleException("There is no late penalty on this clock-in.");
+        }
+        t.setPenaltyWaived(request.waived());
+        t.setPenaltyWaivedBy(request.waived() ? user.fullName() : null);
+        t.setPenaltyNote(request.waived() ? InputRules.clean(request.note()) : null);
+        return toRow(t);
+    }
+
+    /**
+     * One person's late days and penalties in a month: their own for anyone ({@code employeeId} null), someone
+     * else's for admins and the managers of that person's area.
+     */
+    @Transactional(readOnly = true)
+    public TimeClockDtos.Lateness lateness(Long employeeId, String month) {
+        CurrentUser user = accessPolicy.current();
+        Long id = employeeId == null ? user.id() : employeeId;
+        Employee e = employees.findById(id).orElseThrow(() -> new ResourceNotFoundException("Employee", id));
+        if (!id.equals(user.id()) && !user.manages(e.getArea() == null ? null : e.getArea().getId())) {
+            throw new AccessDeniedException("You can only see your own late days.");
+        }
+        YearMonth ym = monthOf(month);
+        LatePenaltySettings rule = rule();
+        List<TimeClockDtos.LateDay> days = new ArrayList<>();
+        int minutes = 0;
+        BigDecimal total = BigDecimal.ZERO;
+        for (TimeEntry t : repository.findByEmployeeIdAndWorkDateBetweenOrderByWorkDateAsc(id, ym.atDay(1),
+                ym.atEndOfMonth())) {
+            LocalTime opens = opensAt(t.getStore(), t.getWorkDate());
+            int late = lateOf(t, opens, rule);
+            if (late <= 0) {
+                continue;
+            }
+            minutes += late;
+            if (t.getPenalty() != null && !t.isPenaltyWaived()) {
+                total = total.add(t.getPenalty());
+            }
+            days.add(new TimeClockDtos.LateDay(t.getWorkDate(), t.getStore() == null ? null : t.getStore().getName(),
+                    opens, t.getClockIn(), late, t.getPenalty(), t.isPenaltyWaived(), t.getPenaltyNote(), t.getId()));
+        }
+        return new TimeClockDtos.Lateness(id, e.getFullName(), ym.toString(), days.size(), minutes, total, days,
+                toRule(rule));
+    }
+
+    /** The month's penalties in an area (or every area the viewer may see): a line per person who was late. */
+    @Transactional(readOnly = true)
+    public List<TimeClockDtos.PenaltyTotal> penalties(Long requestedAreaId, String month) {
+        Long areaId = accessPolicy.restrictToArea(requestedAreaId);
+        YearMonth ym = monthOf(month);
+        LatePenaltySettings rule = rule();
+        Map<Long, TimeClockDtos.PenaltyTotal> byPerson = new LinkedHashMap<>();
+        for (TimeEntry t : repository.findForArea(areaId, ym.atDay(1), ym.atEndOfMonth())) {
+            int late = lateOf(t, opensAt(t.getStore(), t.getWorkDate()), rule);
+            if (late <= 0) {
+                continue;
+            }
+            Employee e = t.getEmployee();
+            BigDecimal charged = t.getPenalty() != null && !t.isPenaltyWaived() ? t.getPenalty() : BigDecimal.ZERO;
+            BigDecimal excused = t.getPenalty() != null && t.isPenaltyWaived() ? t.getPenalty() : BigDecimal.ZERO;
+            TimeClockDtos.PenaltyTotal p = byPerson.get(e.getId());
+            byPerson.put(e.getId(), p == null
+                    ? new TimeClockDtos.PenaltyTotal(e.getId(), e.getFullName(), e.getEmployeeCode(),
+                            e.getArea() == null ? null : e.getArea().getName(), 1, late, charged, excused)
+                    : new TimeClockDtos.PenaltyTotal(p.employeeId(), p.name(), p.employeeCode(), p.areaName(),
+                            p.lateDays() + 1, p.minutes() + late, p.total().add(charged), p.waived().add(excused)));
+        }
+        return byPerson.values().stream()
+                .sorted(Comparator.comparing(TimeClockDtos.PenaltyTotal::total).reversed()
+                        .thenComparing(TimeClockDtos.PenaltyTotal::name))
+                .toList();
+    }
+
+    /** Adds up clock-ins for one line of the statistics (a person, an area, a store, a weekday). */
+    private static final class Tally {
+        private final Long id;
+        private final String name;
+        private final String sub;
+        private int clockIns;
+        private int late;
+        private int minutes;
+        private BigDecimal total = BigDecimal.ZERO;
+
+        Tally(Long id, String name, String sub) {
+            this.id = id;
+            this.name = name;
+            this.sub = sub;
+        }
+
+        void add(int lateMinutes, BigDecimal charged) {
+            clockIns++;
+            if (lateMinutes > 0) {
+                late++;
+                minutes += lateMinutes;
+            }
+            total = total.add(charged);
+        }
+
+        TimeClockDtos.StatGroup toGroup() {
+            return new TimeClockDtos.StatGroup(id, name, sub, clockIns, late, minutes, total);
+        }
+    }
+
+    private static List<TimeClockDtos.StatGroup> groups(java.util.Collection<Tally> tallies) {
+        return tallies.stream().map(Tally::toGroup)
+                .sorted(Comparator.comparing(TimeClockDtos.StatGroup::name, String.CASE_INSENSITIVE_ORDER)).toList();
+    }
+
+    /**
+     * The month's timing in an area (or every area the viewer may see): every clock-in counted as on time or late,
+     * in all and by area, store, weekday and person, with the minutes late and the penalties charged.
+     */
+    @Transactional(readOnly = true)
+    public TimeClockDtos.Stats stats(Long requestedAreaId, String month) {
+        Long areaId = accessPolicy.restrictToArea(requestedAreaId);
+        YearMonth ym = monthOf(month);
+        LatePenaltySettings rule = rule();
+        Tally all = new Tally(null, "All", null);
+        BigDecimal waived = BigDecimal.ZERO;
+        Map<Long, Tally> people = new LinkedHashMap<>();
+        Map<Long, Tally> areas = new LinkedHashMap<>();
+        Map<Long, Tally> storesSeen = new LinkedHashMap<>();
+        List<Tally> weekdays = new ArrayList<>();
+        for (java.time.DayOfWeek d : java.time.DayOfWeek.values()) {
+            weekdays.add(new Tally((long) d.getValue(),
+                    d.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH), null));
+        }
+        for (TimeEntry t : repository.findForArea(areaId, ym.atDay(1), ym.atEndOfMonth())) {
+            Employee e = t.getEmployee();
+            Store store = t.getStore();
+            int late = lateOf(t, opensAt(store, t.getWorkDate()), rule);
+            boolean charged = t.getPenalty() != null && !t.isPenaltyWaived();
+            BigDecimal amount = charged ? t.getPenalty() : BigDecimal.ZERO;
+            if (t.getPenalty() != null && t.isPenaltyWaived()) {
+                waived = waived.add(t.getPenalty());
+            }
+            all.add(late, amount);
+            people.computeIfAbsent(e.getId(), k -> new Tally(k, e.getFullName(), e.getEmployeeCode())).add(late, amount);
+            if (e.getArea() != null) {
+                areas.computeIfAbsent(e.getArea().getId(), k -> new Tally(k, e.getArea().getName(), null))
+                        .add(late, amount);
+            }
+            if (store != null) {
+                storesSeen.computeIfAbsent(store.getId(), k -> new Tally(k, store.getName(),
+                        store.getArea() == null ? null : store.getArea().getName())).add(late, amount);
+            }
+            weekdays.get(t.getWorkDate().getDayOfWeek().getValue() - 1).add(late, amount);
+        }
+        return new TimeClockDtos.Stats(ym.toString(), all.clockIns, all.late, all.minutes, all.total, waived,
+                groups(areas.values()), groups(storesSeen.values()),
+                weekdays.stream().map(Tally::toGroup).toList(), groups(people.values()));
+    }
+
+    private static int lateOf(TimeEntry t, LocalTime opens, LatePenaltySettings rule) {
+        return t.getLateMinutes() != null ? t.getLateMinutes()
+                : minutesLate(opens, t.getClockIn(), rule.getGraceMinutes());
+    }
+
+    private YearMonth monthOf(String month) {
+        if (month == null || month.isBlank()) {
+            return YearMonth.now(zone);
+        }
+        try {
+            return YearMonth.parse(month.trim());
+        } catch (DateTimeParseException ex) {
+            throw new BusinessRuleException("Pick a month, like 2026-12.");
+        }
+    }
+
+    private CurrentUser requireAdmin(String message) {
+        CurrentUser u = accessPolicy.current();
+        if (!u.isAdmin()) {
+            throw new AccessDeniedException(message);
+        }
+        return u;
     }
 
     private static LocalTime opensAt(Store store, LocalDate date) {
@@ -271,6 +557,7 @@ public class TimeClockService {
         t.setClockIn(time);
         t.setClockedInBy(user.fullName());
         t.setNote(InputRules.clean(request.note()));
+        settleLateness(t, scheduledStore(e, date) != null);
         repository.save(t);
         log.info("{} clocked in {} at {} on {}", user.email(), e.getEmployeeCode(), time, date);
         return row(e, store, store != null && scheduledStore(e, date) != null, t, date, today,
@@ -309,6 +596,8 @@ public class TimeClockService {
             throw new BusinessRuleException("Clock-out has to be after clock-in.");
         }
         t.setClockIn(in);
+        // A corrected time is charged again by the rule in force now (an excused penalty stays excused).
+        settleLateness(t, scheduledStore(t.getEmployee(), t.getWorkDate()) != null);
         t.setClockOut(out);
         if (out == null) {
             t.setClockedOutBy(null);

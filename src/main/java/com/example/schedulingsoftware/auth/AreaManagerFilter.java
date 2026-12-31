@@ -46,6 +46,10 @@ public class AreaManagerFilter extends OncePerRequestFilter {
             return true;
         }
         boolean read = "GET".equalsIgnoreCase(request.getMethod());
+        // Their own late days and penalties, like any employee.
+        if (read && path.equals("/api/time-clock/mine")) {
+            return true;
+        }
         // The week's schedule itself: not the drafts, day-off requests or past-week access behind it.
         return read && (path.startsWith("/api/areas") || path.startsWith("/api/stores")
                 || path.equals("/api/schedules"));

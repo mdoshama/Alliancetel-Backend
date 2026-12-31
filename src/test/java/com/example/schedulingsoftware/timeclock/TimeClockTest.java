@@ -112,6 +112,63 @@ class TimeClockTest {
     }
 
     @Test
+    void anAdminSetsTheLatePenaltyAndItShowsOnTheSheetAndTheProfile() {
+        // Until an admin sets a rule nothing is charged.
+        assertFalse(timeClock.penaltyRule().enabled());
+        var rule = timeClock.savePenaltyRule(new TimeClockDtos.PenaltyRuleRequest(true, new java.math.BigDecimal("0.50"),
+                5, new java.math.BigDecimal("20"), false, false));
+        assertTrue(rule.enabled());
+        assertEquals(5, timeClock.day(area, today).graceMinutes());
+
+        // The pure sums: inside the grace period is on time; past it every minute since opening counts, up to the cap.
+        assertEquals(0, TimeClockService.minutesLate(LocalTime.of(10, 0), LocalTime.of(10, 5), 5));
+        assertEquals(14, TimeClockService.minutesLate(LocalTime.of(10, 0), LocalTime.of(10, 14), 5));
+        assertEquals(0, TimeClockService.minutesLate(null, LocalTime.of(10, 14), 5));
+
+        // Ana is clocked in 30 minutes after her store opens. (The rest is skipped when the store hasn't been open
+        // that long yet today: a clock-in can't be in the future.)
+        LocalTime opens = anaRow().opensAt();
+        org.junit.jupiter.api.Assumptions.assumeTrue(opens != null && opens.isBefore(LocalTime.of(23, 0))
+                && LocalTime.now(ZoneId.of("America/Los_Angeles")).isAfter(opens.plusMinutes(31)));
+        TestUsers.signInAs(backOffice, Role.BACK_OFFICE, null);
+        var in = timeClock.clockIn(new TimeClockDtos.ClockInRequest(ana, today, opens.plusMinutes(30), null, null));
+        assertEquals(30, in.minutesLate());
+        assertEquals(0, new java.math.BigDecimal("15.00").compareTo(in.penalty()));
+        assertThrows(AccessDeniedException.class, () -> timeClock.waivePenalty(in.entryId(),
+                new TimeClockDtos.WaiveRequest(true, "Bus broke down")), "only admins excuse");
+        assertThrows(AccessDeniedException.class, () -> timeClock.savePenaltyRule(
+                new TimeClockDtos.PenaltyRuleRequest(false, java.math.BigDecimal.ONE, 0, null, false, false)));
+
+        // Her own profile shows the day and the total.
+        TestUsers.signInAs(ana, Role.EMPLOYEE, area);
+        var mine = timeClock.lateness(null, null);
+        assertEquals(1, mine.lateDays());
+        assertEquals(30, mine.minutes());
+        assertEquals(0, new java.math.BigDecimal("15.00").compareTo(mine.total()));
+        assertThrows(AccessDeniedException.class, () -> timeClock.lateness(backOffice, null), "not someone else's");
+
+        // An admin excuses it: still on record, no longer counted. A later rule change doesn't touch what was charged.
+        TestUsers.signInAsAdmin();
+        assertTrue(timeClock.waivePenalty(in.entryId(), new TimeClockDtos.WaiveRequest(true, "Bus broke down")).penaltyWaived());
+        assertEquals(0, timeClock.lateness(ana, null).total().signum());
+        assertEquals(1, timeClock.penalties(area, null).size());
+        // The month's statistics count every clock-in: one, late, on the right weekday and at her store.
+        var stats = timeClock.stats(area, null);
+        assertEquals(1, stats.clockIns());
+        assertEquals(1, stats.late());
+        assertEquals(30, stats.minutes());
+        assertEquals(7, stats.weekdays().size());
+        assertEquals(1, stats.weekdays().get(today.getDayOfWeek().getValue() - 1).late());
+        assertEquals("Clock Store", stats.stores().get(0).name());
+        assertEquals("Ana Clock", stats.people().get(0).name());
+        timeClock.waivePenalty(in.entryId(), new TimeClockDtos.WaiveRequest(false, null));
+        timeClock.savePenaltyRule(new TimeClockDtos.PenaltyRuleRequest(true, new java.math.BigDecimal("2.00"), 5, null, false, false));
+        assertEquals(0, new java.math.BigDecimal("15.00").compareTo(timeClock.lateness(ana, null).total()));
+        // Correcting the time charges it again by the rule in force now; on time costs nothing.
+        assertEquals(null, timeClock.correct(in.entryId(), new TimeClockDtos.CorrectRequest(opens, null, null)).penalty());
+    }
+
+    @Test
     void backOfficeOnlyReachesTheTimeClock() {
         assertTrue(com.example.schedulingsoftware.auth.BackOfficeFilterAccess.allowed("GET", "/api/time-clock"));
         assertTrue(com.example.schedulingsoftware.auth.BackOfficeFilterAccess.allowed("POST", "/api/time-clock/clock-in"));

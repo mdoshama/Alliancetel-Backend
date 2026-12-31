@@ -1,11 +1,17 @@
 package com.example.schedulingsoftware.timeclock;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 
 import com.example.schedulingsoftware.common.InputRules;
 
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -29,12 +35,15 @@ public final class TimeClockDtos {
      * @param homeStoreId their home store (where "Back on schedule" puts them by default)
      * @param dayNote     why their day was changed today ("Sick", "Covering for Ana Lopez"); null otherwise
      * @param changed     their day was changed and the team hasn't been sent the change yet
+     * @param penalty     what being late cost (kept from clock-in); null when nothing was charged
+     * @param penaltyWaived an admin excused the penalty (it isn't counted)
+     * @param penaltyNote why it was excused
      */
     public record Row(Long employeeId, String name, String employeeCode, String areaName, Long storeId,
             String storeName, String storeColor, boolean scheduled, LocalTime opensAt, Long entryId, LocalTime clockIn,
             LocalTime clockOut, String clockedInBy, String clockedOutBy, String note, int minutesLate,
             boolean missing, Double hoursWorked, String role, boolean trainee, Long areaId, Long homeStoreId,
-            String dayNote, boolean changed) {
+            String dayNote, boolean changed, BigDecimal penalty, boolean penaltyWaived, String penaltyNote) {
     }
 
     /**
@@ -43,10 +52,79 @@ public final class TimeClockDtos {
      * @param pendingChanges people whose day changed and who haven't been told yet
      * @param out          people taken off the schedule this day (sick, no show...), with the reason
      * @param stores       the stores in view, with how many work there against their minimum
+     * @param penaltyRule  the late penalty rule in force
+     * @param canSetPenalty may change the rule and excuse a penalty (admins)
+     * @param totalPenalty the day's penalties in view, without the excused ones
      */
     public record Day(LocalDate date, boolean today, int scheduled, int clockedIn, int missing, int late,
             boolean canEdit, int graceMinutes, List<Row> rows, List<Row> others, boolean canChange,
-            boolean changeable, int pendingChanges, List<Row> out, List<StoreDay> stores) {
+            boolean changeable, int pendingChanges, List<Row> out, List<StoreDay> stores, PenaltyRule penaltyRule,
+            boolean canSetPenalty, BigDecimal totalPenalty) {
+    }
+
+    /**
+     * The late penalty rule.
+     *
+     * @param enabled        off: lateness is shown, nothing is charged
+     * @param ratePerMinute  what each minute late costs
+     * @param graceMinutes   minutes after opening that still count as on time
+     * @param maxPerDay      the most one day can cost; null = no limit
+     */
+    public record PenaltyRule(boolean enabled, BigDecimal ratePerMinute, int graceMinutes, BigDecimal maxPerDay,
+            boolean managersExempt, boolean traineesExempt, String updatedBy, Instant updatedAt) {
+    }
+
+    /** An admin sets the late penalty rule. */
+    public record PenaltyRuleRequest(boolean enabled,
+            @NotNull @DecimalMin("0.00") @DecimalMax("1000.00") BigDecimal ratePerMinute,
+            @Min(0) @Max(120) int graceMinutes,
+            @DecimalMin("0.00") @DecimalMax("100000.00") BigDecimal maxPerDay,
+            boolean managersExempt, boolean traineesExempt) {
+    }
+
+    /** Excuses a late penalty (or charges it again). */
+    public record WaiveRequest(boolean waived,
+            @Size(max = 255) @Pattern(regexp = InputRules.SAFE_TEXT, message = InputRules.SAFE_TEXT_MSG) String note) {
+    }
+
+    /** One day someone was late ({@code entryId}: the clock-in, to excuse its penalty). */
+    public record LateDay(LocalDate date, String storeName, LocalTime opensAt, LocalTime clockIn, int minutesLate,
+            BigDecimal penalty, boolean waived, String note, Long entryId) {
+    }
+
+    /**
+     * One person's lateness in a month, for their profile.
+     *
+     * @param month   "2026-12"
+     * @param total   what the month's late days cost, without the excused ones
+     */
+    public record Lateness(Long employeeId, String name, String month, int lateDays, int minutes, BigDecimal total,
+            List<LateDay> days, PenaltyRule rule) {
+    }
+
+    /**
+     * One line of the month's timing statistics: a person, an area, a store or a weekday.
+     *
+     * @param sub      a second label: the person's NTID, the store's area; null otherwise
+     * @param clockIns days clocked in
+     * @param late     of those, days late
+     * @param minutes  minutes late in all
+     * @param total    penalties charged (without the excused ones)
+     */
+    public record StatGroup(Long id, String name, String sub, int clockIns, int late, int minutes, BigDecimal total) {
+    }
+
+    /**
+     * The month's timing in an area (or every area in view): the totals, then the same numbers by area, by store,
+     * by weekday (Monday first, always seven) and by person.
+     */
+    public record Stats(String month, int clockIns, int late, int minutes, BigDecimal total, BigDecimal waived,
+            List<StatGroup> areas, List<StatGroup> stores, List<StatGroup> weekdays, List<StatGroup> people) {
+    }
+
+    /** One person's line in the month's penalties. */
+    public record PenaltyTotal(Long employeeId, String name, String employeeCode, String areaName, int lateDays,
+            int minutes, BigDecimal total, BigDecimal waived) {
     }
 
     /** A store on the day: open or closed, its hours, and how many work there against its minimum. */

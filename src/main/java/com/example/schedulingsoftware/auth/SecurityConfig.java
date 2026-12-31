@@ -108,6 +108,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/notifications/**").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER)
 
                         // Time clock: back office (and admins) clock people in and out; managers look at their area.
+                        // Everyone sees their own late days and penalties (on their profile).
+                        .requestMatchers(HttpMethod.GET, "/api/time-clock/mine").authenticated()
                         .requestMatchers("/api/time-clock/**").hasAnyRole(ADMIN, MANAGER, MARKET_MANAGER, BACK_OFFICE)
 
                         // Everyone can read a schedule (employees only once published); managers build them.

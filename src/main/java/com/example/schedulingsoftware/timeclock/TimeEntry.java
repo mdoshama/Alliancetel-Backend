@@ -1,8 +1,11 @@
 package com.example.schedulingsoftware.timeclock;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+
+import org.hibernate.annotations.ColumnDefault;
 
 import com.example.schedulingsoftware.employee.Employee;
 import com.example.schedulingsoftware.store.Store;
@@ -64,6 +67,28 @@ public class TimeEntry {
 
     @Column(length = 255)
     private String note;
+
+    /**
+     * Minutes late at clock-in, by the rule in force then (0 = on time). Null on entries made before lateness was
+     * kept: those are worked out from the times when shown.
+     */
+    private Integer lateMinutes;
+
+    /** What being late cost, by the rule in force at clock-in; null when nothing was charged. */
+    @Column(precision = 10, scale = 2)
+    private BigDecimal penalty;
+
+    /** An admin excused the penalty: it stays on record but isn't counted. */
+    @Column(nullable = false)
+    @ColumnDefault("false")
+    private boolean penaltyWaived;
+
+    @Column(length = 120)
+    private String penaltyWaivedBy;
+
+    /** Why the penalty was excused. */
+    @Column(length = 255)
+    private String penaltyNote;
 
     @Column(nullable = false, updatable = false)
     private Instant createdAt;

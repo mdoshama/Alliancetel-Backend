@@ -1,6 +1,7 @@
 package com.example.schedulingsoftware.timeclock;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -52,6 +53,52 @@ public class TimeClockController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {
         service.delete(id);
+    }
+
+    // ---------- Late penalty ----------
+
+    /** The late penalty rule in force. */
+    @GetMapping("/penalty-rule")
+    public TimeClockDtos.PenaltyRule penaltyRule() {
+        return service.penaltyRule();
+    }
+
+    /** Admins set the rule; it applies to clock-ins from then on. */
+    @PutMapping("/penalty-rule")
+    public TimeClockDtos.PenaltyRule savePenaltyRule(@Valid @RequestBody TimeClockDtos.PenaltyRuleRequest request) {
+        return service.savePenaltyRule(request);
+    }
+
+    /** Admins excuse one late penalty (or charge it again). */
+    @PostMapping("/{id}/penalty")
+    public TimeClockDtos.Row waivePenalty(@PathVariable Long id, @Valid @RequestBody TimeClockDtos.WaiveRequest request) {
+        return service.waivePenalty(id, request);
+    }
+
+    /** The signed-in person's own late days and penalties in a month ("2026-12"; default this month). */
+    @GetMapping("/mine")
+    public TimeClockDtos.Lateness mine(@RequestParam(required = false) String month) {
+        return service.lateness(null, month);
+    }
+
+    /** Admins and the area's managers: one person's late days and penalties in a month. */
+    @GetMapping("/lateness")
+    public TimeClockDtos.Lateness lateness(@RequestParam Long employeeId, @RequestParam(required = false) String month) {
+        return service.lateness(employeeId, month);
+    }
+
+    /** The month's penalties, a line per person who was late. */
+    @GetMapping("/penalties")
+    public List<TimeClockDtos.PenaltyTotal> penalties(@RequestParam(required = false) Long areaId,
+            @RequestParam(required = false) String month) {
+        return service.penalties(areaId, month);
+    }
+
+    /** The month's timing statistics: on time and late, by area, store, weekday and person. */
+    @GetMapping("/stats")
+    public TimeClockDtos.Stats stats(@RequestParam(required = false) Long areaId,
+            @RequestParam(required = false) String month) {
+        return service.stats(areaId, month);
     }
 
     /** Someone scheduled isn't coming in (sick, emergency, no show), optionally with who covers at their store. */
