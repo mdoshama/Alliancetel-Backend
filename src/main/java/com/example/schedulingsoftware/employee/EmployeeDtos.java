@@ -237,10 +237,10 @@ public final class EmployeeDtos {
                     e.isSmsOptIn() ? e.getSmsConsentBy() : null,
                     e.getRegularDaysOff().stream().sorted().toList(),
                     e.isTrainee(),
-                    e.isManagerRole() ? e.getManagedAreas().stream()
+                    e.isManagerRole() || e.isRoaming() ? e.getManagedAreas().stream()
                             .sorted(java.util.Comparator.comparing(com.example.schedulingsoftware.area.Area::getName))
                             .map(com.example.schedulingsoftware.area.Area::getId).toList() : java.util.List.of(),
-                    e.isManagerRole() ? e.getManagedAreas().stream()
+                    e.isManagerRole() || e.isRoaming() ? e.getManagedAreas().stream()
                             .map(com.example.schedulingsoftware.area.Area::getName).sorted().toList()
                             : java.util.List.of(),
                     e.getSubArea() == null ? null : e.getSubArea().getId(),

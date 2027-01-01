@@ -53,6 +53,7 @@ public class OpsService {
     private final StoreRepository storeRepository;
     private final WeeklyScheduleRepository schedules;
     private final AccessPolicy accessPolicy;
+    private final com.example.schedulingsoftware.notify.ScheduleNotifier notifier;
 
     /** "employeeId|date", the key the schedule uses for a person's day. */
     public static String key(Long employeeId, LocalDate date) {
@@ -153,6 +154,33 @@ public class OpsService {
     }
 
     /**
+     * The Operations board for a week (Monday; this week when null): every active Operations person, Trainer and
+     * manager acting as Operations whose schedule the viewer makes (admins: everyone; managers: their areas), A to
+     * Z, each with the week's seven days: work or off, the stores, the tasks and what was reported on them.
+     */
+    @Transactional(readOnly = true)
+    public OpsDtos.Board board(LocalDate requestedWeek) {
+        CurrentUser me = accessPolicy.current();
+        if (!me.isAdmin() && !me.isManager()) {
+            throw new AccessDeniedException("Only managers and admins see the Operations board.");
+        }
+        LocalDate monday = DayOffService.weekStart(requestedWeek == null ? LocalDate.now() : requestedWeek);
+        List<LocalDate> dates = new ArrayList<>();
+        for (int d = 0; d < 7; d++) {
+            dates.add(monday.plusDays(d));
+        }
+        List<OpsDtos.BoardRow> rows = employees.findAll().stream()
+                .filter(e -> e.isActive() && e.isStoreless() && isScheduleMaker(me, e))
+                .sorted(java.util.Comparator.comparing(Employee::getFullName, String.CASE_INSENSITIVE_ORDER))
+                .map(e -> new OpsDtos.BoardRow(e.getId(), e.getFullName(), e.getRole().name(),
+                        e.getArea() == null ? null : e.getArea().getId(),
+                        areaNames(e),
+                        dates.stream().map(date -> view(e, date)).toList()))
+                .toList();
+        return new OpsDtos.Board(monday, dates, rows);
+    }
+
+    /**
      * Saves someone's day. The schedule maker sets the stores (any number, any area) and the task list. The person
      * themselves may only change the stores of a day they work on a published week.
      */
@@ -234,8 +262,9 @@ public class OpsService {
     // ---------- The person ----------
 
     /**
-     * The signed-in person's own days from this week's Monday for two weeks: only weeks their manager has published
-     * (a week being changed after publishing still shows), and only days that have a store or a task.
+     * The signed-in person's own days from this week's Monday for two weeks: every day that has a store or a task
+     * (their plan is theirs to see as soon as it is written: it doesn't wait for the area's week to be published),
+     * and the days they work on a published week. Work or off is only said for published weeks.
      */
     @Transactional(readOnly = true)
     public List<DayView> mine() {
@@ -245,35 +274,32 @@ public class OpsService {
         if (!person.isStoreless()) {
             return days;
         }
-        for (int week = 0; week < 2; week++) {
-            LocalDate monday = from.plusWeeks(week);
-            Optional<WeeklySchedule> schedule = mainSchedule(person, monday).filter(s -> s.getPublishedAt() != null);
-            if (schedule.isEmpty()) {
-                continue;
-            }
-            for (int d = 0; d < 7; d++) {
-                DayView day = view(person, monday.plusDays(d));
-                if (Boolean.TRUE.equals(day.working()) || !day.tasks().isEmpty()) {
-                    days.add(day);
-                }
+        for (int d = 0; d < 14; d++) {
+            LocalDate date = from.plusDays(d);
+            DayView day = view(person, date);
+            Boolean works = workingOnPublished(person, date);
+            if (Boolean.TRUE.equals(works) || !day.stores().isEmpty() || !day.tasks().isEmpty()) {
+                days.add(new DayView(day.employeeId(), day.employeeName(), day.date(), works, day.stores(),
+                        day.tasks()));
             }
         }
         return days;
     }
 
-    /** Reports on a task: done, not done, and a note. The person themselves, or the people who make their schedule. */
+    /**
+     * Reports on a task: in progress, done, not done, and a note. The person themselves, or the people who make
+     * their schedule.
+     */
     @Transactional
     public TaskView updateTask(Long taskId, UpdateTaskRequest request) {
         OpsTask task = tasks.findById(taskId).orElseThrow(() -> new ResourceNotFoundException("Task", taskId));
         Employee person = task.getEmployee();
         CurrentUser me = accessPolicy.current();
-        if (!isScheduleMaker(me, person)) {
-            boolean visible = mainSchedule(person, DayOffService.weekStart(task.getWorkDate()))
-                    .filter(s -> s.getPublishedAt() != null).isPresent();
-            if (!person.getId().equals(me.id()) || !visible) {
-                throw new AccessDeniedException("You can only update your own tasks.");
-            }
+        if (!isScheduleMaker(me, person) && !person.getId().equals(me.id())) {
+            throw new AccessDeniedException("You can only update your own tasks.");
         }
+        OpsTaskStatus statusBefore = task.getStatus();
+        String noteBefore = task.getNote();
         if (request.status() != null) {
             task.setStatus(request.status());
         }
@@ -283,7 +309,45 @@ public class OpsService {
         }
         task.setStatusAt(Instant.now());
         task.setStatusBy(me.fullName());
-        return taskView(tasks.save(task));
+        TaskView saved = taskView(tasks.save(task));
+        if (person.getId().equals(me.id())) {
+            tellScheduleMakers(person, task, statusBefore, noteBefore);
+        }
+        return saved;
+    }
+
+    /**
+     * The person's own report goes to the people who make their schedule when it needs their eyes: a task that
+     * could not be done, or a note saying what happened. Plain "in progress" and "done" only show on the board,
+     * so a day of ticking tasks off doesn't send a message each time.
+     */
+    private void tellScheduleMakers(Employee person, OpsTask task, OpsTaskStatus statusBefore, String noteBefore) {
+        boolean nowNotDone = task.getStatus() == OpsTaskStatus.NOT_DONE && statusBefore != OpsTaskStatus.NOT_DONE;
+        boolean newNote = task.getNote() != null && !task.getNote().equals(noteBefore);
+        if (!nowNotDone && !newNote) {
+            return;
+        }
+        String what = switch (task.getStatus()) {
+            case NOT_DONE -> "Not done";
+            case IN_PROGRESS -> "In progress";
+            case DONE -> "Done";
+            case TODO -> "Note";
+        };
+        notifier.opsReport(person, scheduleMakersOf(person), what, task.getTitle(),
+                task.getStore() == null ? null : task.getStore().getName(), task.getWorkDate(), task.getNote());
+    }
+
+    /** The managers and Market Managers of the person's areas; the admins when those areas have none. */
+    private List<Employee> scheduleMakersOf(Employee person) {
+        java.util.Set<Long> areaIds = areasOf(person);
+        List<Employee> managers = areaIds.isEmpty() ? List.of()
+                : employees.findByActiveTrueAndRoleIn(java.util.EnumSet.of(
+                        com.example.schedulingsoftware.employee.Role.MANAGER,
+                        com.example.schedulingsoftware.employee.Role.MARKET_MANAGER)).stream()
+                        .filter(m -> m.managedAreaIds().stream().anyMatch(areaIds::contains)).toList();
+        return managers.isEmpty()
+                ? employees.findByActiveTrueAndRoleIn(java.util.EnumSet.of(com.example.schedulingsoftware.employee.Role.ADMIN))
+                : managers;
     }
 
     // ---------- Helpers ----------
@@ -292,14 +356,39 @@ public class OpsService {
         return employees.findById(employeeId).orElseThrow(() -> new ResourceNotFoundException("Employee", employeeId));
     }
 
+    /**
+     * The areas whose managers plan this person's days: every area an Operations person or Trainer belongs to; the
+     * home area of a manager acting as Operations.
+     */
+    private static java.util.Set<Long> areasOf(Employee person) {
+        java.util.Set<Long> ids = new java.util.TreeSet<>(person.opsAreaIds());
+        if (person.getArea() != null) {
+            ids.add(person.getArea().getId());
+        }
+        return ids;
+    }
+
     private static boolean isScheduleMaker(CurrentUser me, Employee person) {
-        return me.isAdmin() || (person.getArea() != null && me.manages(person.getArea().getId()));
+        return me.isAdmin() || areasOf(person).stream().anyMatch(me::manages);
     }
 
     private void requireScheduleMaker(Employee person) {
         if (!isScheduleMaker(accessPolicy.current(), person)) {
             throw new AccessDeniedException("Only the area's manager or an admin can do this.");
         }
+    }
+
+    /** "LA, San Diego": the home area first, then the other areas an Operations person belongs to; null without any. */
+    private static String areaNames(Employee e) {
+        List<String> names = new ArrayList<>();
+        if (e.getArea() != null) {
+            names.add(e.getArea().getName());
+        }
+        if (e.isRoaming()) {
+            e.getManagedAreas().stream().map(a -> a.getName()).filter(n -> !names.contains(n)).sorted()
+                    .forEach(names::add);
+        }
+        return names.isEmpty() ? null : String.join(", ", names);
     }
 
     private Optional<WeeklySchedule> mainSchedule(Employee person, LocalDate weekStart) {

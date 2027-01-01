@@ -443,19 +443,21 @@ public class EmployeeService {
      * The areas someone manages besides their home area (which they always manage). For a Market Manager: the areas
      * they run, set by an admin. For a manager: other areas they help make the schedule in, set by an admin, or by a
      * Market Manager for the areas that Market Manager runs (areas outside those stay as they were). It applies on
-     * their next request (the signed-in user is loaded fresh each time).
+     * their next request (the signed-in user is loaded fresh each time). For an Operations person or Trainer: the
+     * other areas they belong to (the managers there plan their days too), set the same way as a manager's; it gives
+     * them no manager's rights.
      */
     @Transactional
     public EmployeeResponse setManagedAreas(Long id, java.util.List<Long> areaIds) {
         var by = accessPolicy.current();
         Employee employee = getEmployee(id);
-        if (!employee.isManagerRole()) {
-            throw new BusinessRuleException(employee.getFullName() + " isn't a manager.");
+        if (!employee.isManagerRole() && !employee.isRoaming()) {
+            throw new BusinessRuleException(employee.getFullName() + " isn't a manager or an Operations person.");
         }
-        boolean helper = employee.getRole() == Role.MANAGER;
+        boolean helper = employee.getRole() == Role.MANAGER || employee.isRoaming();
         if (!by.isAdmin() && !(helper && by.isMarketManager())) {
             throw new org.springframework.security.access.AccessDeniedException(helper
-                    ? "Only an admin or a Market Manager can give a manager other areas."
+                    ? "Only an admin or a Market Manager can give someone other areas."
                     : "Only an admin can assign areas.");
         }
         java.util.Set<com.example.schedulingsoftware.area.Area> areas = new java.util.HashSet<>();
@@ -675,8 +677,10 @@ public class EmployeeService {
         }
         employee.setRole(request.role());
         employee.setOperations(actsAsOps);
-        if (request.role() != Role.MARKET_MANAGER && request.role() != Role.MANAGER) {
-            // Only Market Managers, and managers helping elsewhere, have areas besides their own.
+        if (request.role() != Role.MARKET_MANAGER && request.role() != Role.MANAGER
+                && request.role() != Role.OPERATIONS && request.role() != Role.TRAINER) {
+            // Only Market Managers, managers helping elsewhere, and Operations people and Trainers have areas
+            // besides their own.
             employee.getManagedAreas().clear();
         }
         employee.setArea(areaId == null ? null : areaService.getArea(areaId));

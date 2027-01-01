@@ -34,6 +34,20 @@ public final class OpsDtos {
             List<TaskView> tasks) {
     }
 
+    /**
+     * One person's week on the Operations board.
+     *
+     * @param areaId   their home area (its stores come first when picking), or null
+     * @param areaName their areas by name, the home area first ("LA, San Diego")
+     * @param days   the week's seven days, Monday first
+     */
+    public record BoardRow(Long employeeId, String name, String role, Long areaId, String areaName, List<DayView> days) {
+    }
+
+    /** The Operations board: every Operations person the viewer makes the schedule of, for one week. */
+    public record Board(LocalDate weekStart, List<LocalDate> dates, List<BoardRow> rows) {
+    }
+
     /** A line of the list: with {@code id} an existing task (kept, with what was reported on it), without a new one. */
     public record TaskInput(Long id, @NotBlank @Size(max = OpsTask.TITLE_MAX) String title, Long storeId) {
     }

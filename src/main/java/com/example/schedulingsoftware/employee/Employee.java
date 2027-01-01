@@ -276,6 +276,22 @@ public class Employee {
      * On the schedule without a store: the Operations role, or a manager / Market Manager who also acts as
      * Operations. Their days are just Work or Off; they don't count for any store's staffing.
      */
+    /**
+     * The areas an Operations person or Trainer belongs to: their home area and the other areas they were given
+     * (kept with {@link #managedAreas}; it gives them no manager's rights). The managers of any of these areas plan
+     * their days. Empty for everyone else.
+     */
+    public java.util.Set<Long> opsAreaIds() {
+        java.util.Set<Long> ids = new java.util.TreeSet<>();
+        if (isRoaming()) {
+            if (area != null) {
+                ids.add(area.getId());
+            }
+            managedAreas.forEach(a -> ids.add(a.getId()));
+        }
+        return ids;
+    }
+
     public boolean isStoreless() {
         return isRoaming() || (isManagerRole() && operations);
     }

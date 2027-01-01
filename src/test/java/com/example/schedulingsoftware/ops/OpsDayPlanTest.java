@@ -56,6 +56,16 @@ class OpsDayPlanTest {
     Long far;
     Long ann;
     Long ops;
+    Long boss;
+    @org.springframework.beans.factory.annotation.Autowired
+    com.example.schedulingsoftware.notify.NotificationRepository notifications;
+
+    private List<com.example.schedulingsoftware.notify.Notification> notificationsTo(Long employeeId) {
+        return notifications.findAll().stream()
+                .filter(n -> n.getEmployee() != null && n.getEmployee().getId().equals(employeeId)
+                        && n.getChannel() == com.example.schedulingsoftware.notify.NotificationChannel.EMAIL)
+                .toList();
+    }
     final LocalDate week = DayOffService.weekStart(LocalDate.now()).plusWeeks(1);
 
     @BeforeEach
@@ -70,6 +80,7 @@ class OpsDayPlanTest {
         employeeService.create(person("PL-2", "Ben", Role.EMPLOYEE, area, south));
         employeeService.create(person("PL-3", "Cal", Role.EMPLOYEE, otherArea, far));
         ops = employeeService.create(person("PL-4", "Olga", Role.OPERATIONS, area, null)).employee().id();
+        boss = employeeService.create(person("PL-5", "Mae", Role.MANAGER, area, north)).employee().id();
     }
 
     @AfterEach
@@ -143,13 +154,28 @@ class OpsDayPlanTest {
         opsService.saveDay(ops, day, plan());
         Long taskId = opsService.day(ops, day).tasks().getFirst().id();
 
-        // Not published yet: the person doesn't see the list.
+        // Their plan is theirs to see as soon as it is written, before the area's week is published: the stores and
+        // the list (work or off isn't said yet), and they can already say a task is in progress.
         TestUsers.signInAs(ops, Role.OPERATIONS, area);
-        assertThat(opsService.mine()).isEmpty();
-        assertThatThrownBy(() -> opsService.updateTask(taskId, new UpdateTaskRequest(OpsTaskStatus.DONE, null)))
-                .isInstanceOf(AccessDeniedException.class);
+        DayView early = opsService.mine().stream().filter(d -> d.date().equals(day)).findFirst().orElseThrow();
+        assertThat(early.working()).isNull();
+        assertThat(early.tasks()).hasSize(3);
+        assertThat(opsService.updateTask(taskId, new UpdateTaskRequest(OpsTaskStatus.IN_PROGRESS, "Started")).status())
+                .isEqualTo(OpsTaskStatus.IN_PROGRESS);
+        assertThatThrownBy(() -> opsService.board(week)).isInstanceOf(AccessDeniedException.class);
 
+        // The schedule maker's board: Olga's week, with that day's stores, tasks and what she reported.
         TestUsers.signInAsAdmin();
+        var board = opsService.board(week.plusDays(3));
+        assertThat(board.weekStart()).isEqualTo(week);
+        assertThat(board.dates()).hasSize(7);
+        var row = board.rows().stream().filter(r -> r.employeeId().equals(ops)).findFirst().orElseThrow();
+        assertThat(row.areaName()).isEqualTo("Plan Area");
+        DayView onBoard = row.days().stream().filter(d -> d.date().equals(day)).findFirst().orElseThrow();
+        assertThat(onBoard.stores()).hasSize(3);
+        assertThat(onBoard.tasks().getFirst().status()).isEqualTo(OpsTaskStatus.IN_PROGRESS);
+        assertThat(onBoard.tasks().getFirst().note()).isEqualTo("Started");
+        assertThat(board.rows()).extracting(OpsDtos.BoardRow::name).doesNotContain("Ann Plan");
         scheduleService.publish(s.id());
 
         // A colleague sees the stores on the schedule, but nothing about the tasks.
@@ -173,7 +199,16 @@ class OpsDayPlanTest {
         assertThat(done.note()).isEqualTo("All tags fixed");
         assertThat(done.statusAt()).isNotNull();
         Long second = mine.tasks().get(1).id();
+        int before = notificationsTo(boss).size();
         opsService.updateTask(second, new UpdateTaskRequest(OpsTaskStatus.NOT_DONE, "Store manager was out"));
+        // The area's manager is told at once about a task that couldn't be done, with what happened. (A plain
+        // "done" or "in progress" above sent nothing: those only show on the board.)
+        assertThat(notificationsTo(boss)).hasSizeGreaterThan(before)
+                .anySatisfy(n -> {
+                    assertThat(n.getKind()).isEqualTo(com.example.schedulingsoftware.notify.NotificationKind.ANNOUNCEMENT);
+                    assertThat(n.getBody()).contains("Not done: Count the cash drawer").contains("Store manager was out");
+                    assertThat(n.getSubject()).isEqualTo("Operations update from Olga Plan");
+                });
         // Just a note keeps the status.
         assertThat(opsService.updateTask(second, new UpdateTaskRequest(null, "Going back tomorrow")).status())
                 .isEqualTo(OpsTaskStatus.NOT_DONE);
@@ -194,6 +229,39 @@ class OpsDayPlanTest {
         assertThat(edited.tasks().getFirst().status()).isEqualTo(OpsTaskStatus.DONE);
         assertThat(edited.tasks().getFirst().note()).isEqualTo("All tags fixed");
         assertThat(edited.tasks().get(1).storeId()).as("Faraway is no longer on the day").isNull();
+    }
+
+    @Test
+    void anOperationsPersonCanBelongToSeveralAreasAndEachAreasManagerPlansTheirDays() {
+        Long farBoss = employeeService.create(person("PL-6", "Fay", Role.MANAGER, otherArea, far)).employee().id();
+        LocalDate day = week.plusDays(2);
+
+        // Olga is in Plan Area only: the other area's manager doesn't see her or plan her days.
+        TestUsers.signInAs(farBoss, Role.MANAGER, otherArea);
+        assertThat(opsService.board(week).rows()).extracting(OpsDtos.BoardRow::employeeId).doesNotContain(ops);
+        assertThatThrownBy(() -> opsService.day(ops, day)).isInstanceOf(AccessDeniedException.class);
+
+        // An admin puts her in Far Area too. It gives her no manager's rights.
+        TestUsers.signInAsAdmin();
+        var saved = employeeService.setManagedAreas(ops, List.of(otherArea));
+        assertThat(saved.managedAreaNames()).containsExactly("Far Area");
+        assertThatThrownBy(() -> employeeService.setManagedAreas(ann, List.of(otherArea)))
+                .isInstanceOf(com.example.schedulingsoftware.common.BusinessRuleException.class);
+        TestUsers.signInAs(ops, Role.OPERATIONS, area);
+        assertThatThrownBy(() -> opsService.board(week)).isInstanceOf(AccessDeniedException.class);
+
+        // Now Far Area's manager has her on the board, with both areas, and writes her a task there.
+        TestUsers.signInAs(farBoss, Role.MANAGER, otherArea);
+        var row = opsService.board(week).rows().stream().filter(r -> r.employeeId().equals(ops)).findFirst().orElseThrow();
+        assertThat(row.areaName()).isEqualTo("Plan Area, Far Area");
+        DayView planned = opsService.saveDay(ops, day, new SaveDayRequest(List.of(far), List.of(new TaskInput(null, "Audit displays", far))));
+        assertThat(planned.tasks()).hasSize(1);
+
+        // She reports a problem: the managers of both her areas are told.
+        TestUsers.signInAs(ops, Role.OPERATIONS, area);
+        opsService.updateTask(planned.tasks().getFirst().id(), new UpdateTaskRequest(OpsTaskStatus.NOT_DONE, "Store closed early"));
+        assertThat(notificationsTo(farBoss)).anySatisfy(n -> assertThat(n.getBody()).contains("Store closed early"));
+        assertThat(notificationsTo(boss)).anySatisfy(n -> assertThat(n.getBody()).contains("Store closed early"));
     }
 
     @Test

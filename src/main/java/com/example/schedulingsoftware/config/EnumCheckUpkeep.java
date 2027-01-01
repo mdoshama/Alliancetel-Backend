@@ -43,7 +43,8 @@ public class EnumCheckUpkeep implements ApplicationRunner {
             new EnumColumn("notifications", "status", NotificationStatus.class),
             new EnumColumn("employees", "role", com.example.schedulingsoftware.employee.Role.class),
             new EnumColumn("schedule_entries", "type", com.example.schedulingsoftware.schedule.DayType.class),
-            new EnumColumn("weekly_schedules", "kind", com.example.schedulingsoftware.schedule.ScheduleKind.class));
+            new EnumColumn("weekly_schedules", "kind", com.example.schedulingsoftware.schedule.ScheduleKind.class),
+            new EnumColumn("ops_tasks", "status", com.example.schedulingsoftware.ops.OpsTaskStatus.class));
 
     private final DataSource dataSource;
     private final JdbcTemplate jdbc;

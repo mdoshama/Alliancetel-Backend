@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.example.schedulingsoftware.ops.OpsDtos.DayView;
@@ -32,6 +33,13 @@ public class OpsController {
     @GetMapping("/mine")
     public List<DayView> mine() {
         return opsService.mine();
+    }
+
+    /** Schedule makers: the Operations board, everyone's week (default this week) with stores, tasks and reports. */
+    @GetMapping("/board")
+    public OpsDtos.Board board(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart) {
+        return opsService.board(weekStart);
     }
 
     /** Schedule makers: someone's day as planned, with what they reported on each task. */

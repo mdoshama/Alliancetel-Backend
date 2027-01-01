@@ -273,6 +273,32 @@ public class ScheduleNotifier {
         return n;
     }
 
+    /**
+     * An Operations person's report on one of their tasks, to the people who make their schedule, by every way each
+     * of them gets messages (email, WhatsApp, text). Sent as a message from that person for the "Operations" team.
+     *
+     * @param what  where the task stands, in words: "Not done", "In progress", "Done" or "Note"
+     * @param store the store the task is for, or null
+     * @param note  what they wrote about it, or null
+     * @return people it was queued for
+     */
+    public int opsReport(Employee from, List<Employee> to, String what, String title, String store, LocalDate date,
+            String note) {
+        String message = what + ": " + title + (store == null ? "" : " at " + store) + " (" + day(date, false) + ")"
+                + (note == null || note.isBlank() ? "" : ". " + note.strip());
+        int n = 0;
+        for (Employee e : to) {
+            if (e.isActive() && !e.getId().equals(from.getId())) {
+                queue(e, NotificationKind.ANNOUNCEMENT, List.of(from.getFullName(), "Operations", message),
+                        "Operations update from " + from.getFullName(),
+                        "Hi " + e.getFirstName() + ",\n\n" + message + "\n\n— " + from.getFullName()
+                                + ", AllianceTel Operations\n\nSee the team's week: " + settings.link("/operations"));
+                n++;
+            }
+        }
+        return n;
+    }
+
     // ------------------------------------------------------------------------------------------------------------
 
     private void queueWeek(WeeklySchedule schedule, Employee employee, List<ScheduleEntry> days) {
