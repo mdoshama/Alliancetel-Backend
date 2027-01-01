@@ -14,6 +14,9 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSp
 
     boolean existsByEmployeeCodeIgnoreCase(String employeeCode);
 
+    /** By NTID, any letter case. */
+    Optional<Employee> findFirstByEmployeeCodeIgnoreCase(String employeeCode);
+
     boolean existsByEmployeeCodeIgnoreCaseAndIdNot(String employeeCode, Long id);
 
     boolean existsByEmailIgnoreCase(String email);

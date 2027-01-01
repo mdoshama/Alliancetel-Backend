@@ -18,6 +18,11 @@ spring:
           time_zone: UTC
   lifecycle:
     timeout-per-shutdown-phase: 20s
+  servlet:
+    multipart:
+      # The stores' time clock sheet (Time Clock > Upload) is well under this.
+      max-file-size: 5MB
+      max-request-size: 6MB
 
 server:
   port: ${PORT:8080}

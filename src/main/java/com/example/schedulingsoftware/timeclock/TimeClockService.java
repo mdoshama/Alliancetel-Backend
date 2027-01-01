@@ -2,6 +2,7 @@ package com.example.schedulingsoftware.timeclock;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -562,6 +563,79 @@ public class TimeClockService {
         log.info("{} clocked in {} at {} on {}", user.email(), e.getEmployeeCode(), time, date);
         return row(e, store, store != null && scheduledStore(e, date) != null, t, date, today,
                 LocalTime.now(zone));
+    }
+
+    /** The longest "clocked in by" kept on an entry. */
+    private static final int BY_LENGTH = 120;
+
+    /**
+     * Clocks in everyone found on the stores' time clock sheet, for one day (default today). Only the NTID and the
+     * clock-in time are read; the time is kept as written on the sheet. Someone on the sheet twice that day gets
+     * their earliest time; lines for another day are skipped. Whoever was already clocked in (by hand or an earlier
+     * upload) is left as they were, so the same sheet can be uploaded again. Anyone who isn't on the sheet stays
+     * empty, to be clocked in by hand.
+     */
+    @Transactional
+    public TimeClockDtos.ImportResult importSheet(LocalDate requestedDate, byte[] file) {
+        CurrentUser user = requireEditor();
+        LocalDate date = requestedDate != null ? requestedDate : LocalDate.now(zone);
+        if (date.isAfter(LocalDate.now(zone))) {
+            throw new BusinessRuleException("You can't clock people in for a day that hasn't come yet.");
+        }
+        List<TimeSheetParser.Punch> punches = file == null ? List.of()
+                : TimeSheetParser.parse(new String(file, StandardCharsets.ISO_8859_1));
+        if (punches.isEmpty()) {
+            throw new BusinessRuleException("No clock-ins found in that file. Upload the time clock sheet as it "
+                    + "was downloaded.");
+        }
+        // The earliest clock-in that day for each NTID, in the sheet's order.
+        Map<String, LocalTime> firstIn = new LinkedHashMap<>();
+        int otherDays = 0;
+        for (TimeSheetParser.Punch p : punches) {
+            if (!p.clockIn().toLocalDate().equals(date)) {
+                otherDays++;
+                continue;
+            }
+            LocalTime time = p.clockIn().toLocalTime().truncatedTo(ChronoUnit.MINUTES);
+            firstIn.merge(p.ntid(), time, (a, b) -> b.isBefore(a) ? b : a);
+        }
+        String by = "Sheet · " + user.fullName();
+        if (by.length() > BY_LENGTH) {
+            by = by.substring(0, BY_LENGTH);
+        }
+        int imported = 0;
+        int alreadyIn = 0;
+        List<String> unknown = new ArrayList<>();
+        List<String> notStaff = new ArrayList<>();
+        for (Map.Entry<String, LocalTime> in : firstIn.entrySet()) {
+            Employee e = employees.findFirstByEmployeeCodeIgnoreCase(in.getKey()).orElse(null);
+            if (e == null) {
+                unknown.add(in.getKey());
+                continue;
+            }
+            if (!e.isStoreStaff()) {
+                notStaff.add(e.getEmployeeCode() + " " + e.getFullName());
+                continue;
+            }
+            if (repository.findByEmployeeIdAndWorkDate(e.getId(), date).isPresent()) {
+                alreadyIn++;
+                continue;
+            }
+            Store scheduled = scheduledStore(e, date);
+            TimeEntry t = new TimeEntry();
+            t.setEmployee(e);
+            t.setWorkDate(date);
+            t.setStore(scheduled != null ? scheduled : e.getHomeStore());
+            t.setClockIn(in.getValue());
+            t.setClockedInBy(by);
+            settleLateness(t, scheduled != null);
+            repository.save(t);
+            imported++;
+        }
+        log.info("{} uploaded the time clock sheet for {}: {} on it, {} clocked in, {} already in, {} unknown",
+                user.email(), date, firstIn.size(), imported, alreadyIn, unknown.size());
+        return new TimeClockDtos.ImportResult(date, firstIn.size(), imported, alreadyIn, otherDays, unknown,
+                notStaff);
     }
 
     /** Clocks someone out (optional). Time defaults to now. */

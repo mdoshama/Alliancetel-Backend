@@ -172,6 +172,21 @@ public final class TimeClockDtos {
             @Size(max = 255) @Pattern(regexp = InputRules.SAFE_TEXT, message = InputRules.SAFE_TEXT_MSG) String note) {
     }
 
+    /**
+     * What uploading the stores' time clock sheet did for one day. People who aren't on the sheet are left as they
+     * were, to be clocked in by hand.
+     *
+     * @param onSheet   people on the sheet with a clock-in that day
+     * @param imported  of those, clocked in from the sheet
+     * @param alreadyIn of those, already clocked in (by hand or an earlier upload): left as they were
+     * @param otherDays lines on the sheet for another day: skipped
+     * @param unknown   NTIDs on the sheet that nobody in the app has
+     * @param notStaff  people on the sheet who aren't clocked in here (not active, or not store staff): "NTID Name"
+     */
+    public record ImportResult(LocalDate date, int onSheet, int imported, int alreadyIn, int otherDays,
+            List<String> unknown, List<String> notStaff) {
+    }
+
     /** Clocking out (optional); time defaults to now. */
     public record ClockOutRequest(LocalTime time) {
     }

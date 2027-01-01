@@ -1,10 +1,12 @@
 package com.example.schedulingsoftware.timeclock;
 
+import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +40,17 @@ public class TimeClockController {
     @ResponseStatus(HttpStatus.CREATED)
     public TimeClockDtos.Row clockIn(@Valid @RequestBody TimeClockDtos.ClockInRequest request) {
         return service.clockIn(request);
+    }
+
+    /**
+     * Uploads the stores' time clock sheet: everyone on it is clocked in at the time on the sheet, for the day given
+     * (default today). Anyone not on it stays empty, to be clocked in by hand.
+     */
+    @PostMapping(path = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public TimeClockDtos.ImportResult importSheet(@RequestParam("file") MultipartFile file,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date)
+            throws IOException {
+        return service.importSheet(date, file.getBytes());
     }
 
     @PostMapping("/{id}/clock-out")
