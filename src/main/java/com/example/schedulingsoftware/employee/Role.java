@@ -18,9 +18,9 @@ public enum Role {
      */
     OPERATIONS,
     /**
-     * Area Manager: works in a store like an employee (on the schedule, asks for days off), and also looks after
-     * their area (or one sub area of a big area) without running it: they view the schedule there and send change
-     * requests and drafts to the area's manager / Market Manager.
+     * Area Manager: REMOVED (Jan 2027). Nobody can be given this role any more, and anyone who still has it becomes
+     * an EMPLOYEE when the backend starts (see AreaManagerUpkeep). The name stays only so that people saved with it
+     * before can still be read from the database.
      */
     AREA_MANAGER,
     /**

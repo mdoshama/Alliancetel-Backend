@@ -13,9 +13,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Area Managers work in a store like employees. The first Area Managers were added as view-only, off the schedule:
- * on startup anyone still marked that way goes on the schedule (as a floater until an admin picks their store).
- * Runs every start and does nothing once everyone is moved.
+ * The Area Manager role was removed. Area Managers worked in a store like employees, so on startup anyone who still
+ * has the role becomes an Employee: they stay on the schedule at their store and keep their days off, and lose
+ * only the area view and the change requests. Runs every start and does nothing once nobody has the role.
  */
 @Component
 @RequiredArgsConstructor
@@ -29,9 +29,11 @@ public class AreaManagerUpkeep implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         tx.executeWithoutResult(status -> {
             for (Employee e : employees.findAll()) {
-                if (e.getRole() == Role.AREA_MANAGER && !e.isOnSchedule()) {
+                if (e.getRole() == Role.AREA_MANAGER) {
+                    e.setRole(Role.EMPLOYEE);
                     e.setOnSchedule(true);
-                    log.info("Area Manager {} is now on the schedule", e.getEmployeeCode());
+                    log.info("Area Manager {} is now an Employee (the Area Manager role was removed)",
+                            e.getEmployeeCode());
                 }
             }
         });

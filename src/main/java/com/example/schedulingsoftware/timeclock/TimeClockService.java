@@ -411,7 +411,8 @@ public class TimeClockService {
         CurrentUser user = accessPolicy.current();
         Long id = employeeId == null ? user.id() : employeeId;
         Employee e = employees.findById(id).orElseThrow(() -> new ResourceNotFoundException("Employee", id));
-        if (!id.equals(user.id()) && !user.manages(e.getArea() == null ? null : e.getArea().getId())) {
+        // Payroll is for admins: everyone else sees their own late days only.
+        if (!id.equals(user.id()) && !user.isAdmin()) {
             throw new AccessDeniedException("You can only see your own late days.");
         }
         YearMonth ym = monthOf(month);
@@ -440,6 +441,7 @@ public class TimeClockService {
     /** The month's penalties in an area (or every area the viewer may see): a line per person who was late. */
     @Transactional(readOnly = true)
     public List<TimeClockDtos.PenaltyTotal> penalties(Long requestedAreaId, String month) {
+        requireAdmin("Only admins see payroll.");
         Long areaId = accessPolicy.restrictToArea(requestedAreaId);
         YearMonth ym = monthOf(month);
         LatePenaltySettings rule = rule();
@@ -506,6 +508,7 @@ public class TimeClockService {
      */
     @Transactional(readOnly = true)
     public TimeClockDtos.Stats stats(Long requestedAreaId, String month) {
+        requireAdmin("Only admins see payroll.");
         Long areaId = accessPolicy.restrictToArea(requestedAreaId);
         YearMonth ym = monthOf(month);
         LatePenaltySettings rule = rule();
@@ -990,8 +993,10 @@ public class TimeClockService {
         if (day.getType() != DayType.WORK) {
             throw new BusinessRuleException(e.getFirstName() + " isn't working that day.");
         }
-        if (repository.findByEmployeeIdAndWorkDate(e.getId(), date).isPresent()) {
-            throw new BusinessRuleException(e.getFirstName() + " is already clocked in. Remove the clock-in first.");
+        // The camera is what counts: someone it showed coming in isn't absent. Their own clock-in (by NTID, fed from
+        // the stores' sheet) doesn't stop it: it stays on record beside the absence.
+        if (cameraEntries.findByEmployeeIdAndWorkDate(e.getId(), date).isPresent()) {
+            throw new BusinessRuleException(e.getFirstName() + " has a camera time that day. Remove it first.");
         }
         if (e.getId().equals(request.coverEmployeeId())) {
             throw new BusinessRuleException("Pick someone else to cover.");

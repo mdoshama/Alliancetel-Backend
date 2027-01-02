@@ -33,7 +33,11 @@ import com.example.schedulingsoftware.store.StoreDtos.StoreRequest;
 import com.example.schedulingsoftware.store.StoreService;
 import com.example.schedulingsoftware.support.TestUsers;
 
-/** Area Managers only view their area (or sub area) and send change requests to its manager. */
+/**
+ * Area Managers only view their area (or sub area) and send change requests to its manager.
+ * Switched off: the Area Manager role was removed (nobody can be given it any more).
+ */
+@org.junit.jupiter.api.Disabled("The Area Manager role was removed")
 @SpringBootTest
 @Transactional
 class AreaManagerTest {

@@ -277,7 +277,7 @@ public class EmployeeService {
 
     /** Roles a Market Manager can give in their areas: everything below their own. */
     private static final java.util.Set<Role> MARKET_MANAGER_GIVES = java.util.EnumSet.of(Role.MANAGER,
-            Role.AREA_MANAGER, Role.TRAINER, Role.OPERATIONS, Role.EMPLOYEE);
+            Role.TRAINER, Role.OPERATIONS, Role.EMPLOYEE);
 
     /** Admins add anyone. Market Managers add people (up to Manager) to the areas they were given. */
     private void requireCanCreate(EmployeeRequest request) {
@@ -614,9 +614,9 @@ public class EmployeeService {
                 || request.role() == Role.TRAINER) && request.areaId() == null) {
             throw new BusinessRuleException("Managers, operations, trainers and employees must be assigned to an area.");
         }
-        // An Area Manager works in a store of the area they look after, like an employee.
-        if (request.role() == Role.AREA_MANAGER && request.areaId() == null) {
-            throw new BusinessRuleException("Pick the area this Area Manager works in.");
+        // The Area Manager role was removed: nobody can be given it any more.
+        if (request.role() == Role.AREA_MANAGER) {
+            throw new BusinessRuleException("The Area Manager role is no longer used. Pick another role.");
         }
         // A Market Manager has no home area (or store): they manage the areas an admin assigns and aren't scheduled.
         boolean market = request.role() == Role.MARKET_MANAGER;

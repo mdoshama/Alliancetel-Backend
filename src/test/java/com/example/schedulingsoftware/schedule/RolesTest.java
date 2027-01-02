@@ -481,6 +481,7 @@ class RolesTest {
         assertThat(scheduleService.find(area, week).orElseThrow().rows()).extracting(EmployeeRow::employeeId).contains(pat, nia);
     }
 
+    @org.junit.jupiter.api.Disabled("The Area Manager role was removed")
     @Test
     void anAreaManagerSendsADraftAndTheManagerAppliesIt() {
         Long am = employeeService.create(person("RL-12", "Ari", Role.AREA_MANAGER, area, null, null)).employee().id();
