@@ -187,6 +187,55 @@ public final class TimeClockDtos {
             List<String> unknown, List<String> notStaff) {
     }
 
+    /**
+     * One person written on the camera team's sheet for the day, with who it most likely is.
+     *
+     * @param id         the line's number in this preview
+     * @param storeText  the store as the sheet writes it ("Rosmeade")
+     * @param storeName  the store it is in the app; null when it couldn't be told
+     * @param nameText   the name as the sheet writes it ("Balbhav")
+     * @param time       when they were seen; null when the sheet gives none
+     * @param sharedTime the sheet gives one time for several people ("Sarib &amp; Shristi 10:03")
+     * @param employeeId who it is, when only one person fits; null otherwise
+     * @param candidates everyone it could be, the best first
+     */
+    public record CameraLine(int id, String storeText, Long storeId, String storeName, String nameText,
+            LocalTime time, boolean sharedTime, Long employeeId, List<Long> candidates) {
+    }
+
+    /**
+     * Someone a camera line can be: the area's store staff and whoever is on its published schedule that day.
+     *
+     * @param storeName  where they are scheduled that day; null when they aren't
+     * @param clockIn    already clocked in that day at this time; null when not yet
+     * @param clockedInBy who (or what) clocked them in
+     */
+    public record CameraPerson(Long employeeId, String name, String employeeCode, String storeName,
+            boolean scheduled, LocalTime clockIn, String clockedInBy) {
+    }
+
+    /**
+     * The camera sheet's lines for one day in one area, matched to people: nothing is saved until confirmed.
+     *
+     * @param storeRows how many store rows the sheet has for that day (0: the day isn't on the sheet)
+     */
+    public record CameraPreview(LocalDate date, Long areaId, String areaName, int storeRows, List<CameraLine> lines,
+            List<CameraPerson> people) {
+    }
+
+    /** One confirmed line: this person was seen at this time. */
+    public record CameraEntry(@NotNull Long employeeId, @NotNull LocalTime time) {
+    }
+
+    /** The lines back office confirmed for the day. */
+    public record CameraConfirmRequest(@NotNull LocalDate date,
+            @NotNull @Size(min = 1, max = 500) @jakarta.validation.Valid List<CameraEntry> entries) {
+    }
+
+    /** @param saved clocked in from the camera sheet; @param alreadyIn left as they were */
+    public record CameraResult(LocalDate date, int saved, int alreadyIn) {
+    }
+
     /** Clocking out (optional); time defaults to now. */
     public record ClockOutRequest(LocalTime time) {
     }

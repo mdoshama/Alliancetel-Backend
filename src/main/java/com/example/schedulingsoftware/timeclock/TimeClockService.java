@@ -1,6 +1,7 @@
 package com.example.schedulingsoftware.timeclock;
 
 import java.math.BigDecimal;
+import java.io.IOException;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -636,6 +637,139 @@ public class TimeClockService {
                 user.email(), date, firstIn.size(), imported, alreadyIn, unknown.size());
         return new TimeClockDtos.ImportResult(date, firstIn.size(), imported, alreadyIn, otherDays, unknown,
                 notStaff);
+    }
+
+    // ---------- The camera team's sheet ----------
+
+    /**
+     * Reads the camera team's Excel log for one area and one day (default today): only that day's rows, however
+     * many months the workbook holds. Each name written on it ("Karla", "Balbhav") is matched to one of the area's
+     * people; nothing is saved here. Back office checks the list and confirms it with {@link #cameraConfirm}.
+     */
+    @Transactional(readOnly = true)
+    public TimeClockDtos.CameraPreview cameraPreview(Long areaId, LocalDate requestedDate, byte[] file) {
+        requireEditor();
+        if (areaId == null) {
+            throw new BusinessRuleException("Pick the area this camera sheet is for.");
+        }
+        LocalDate date = requestedDate != null ? requestedDate : LocalDate.now(zone);
+        if (date.isAfter(LocalDate.now(zone))) {
+            throw new BusinessRuleException("You can't clock people in for a day that hasn't come yet.");
+        }
+        List<CameraSheet.StoreRow> sheetRows;
+        try {
+            sheetRows = CameraSheet.rowsFor(file == null ? new byte[0] : file, date);
+        } catch (IOException ex) {
+            throw new BusinessRuleException("That file can't be read. Upload the camera team's Excel sheet (.xlsx).");
+        }
+
+        // Who a name can be: the area's store staff, and anyone on the area's published schedule that day.
+        Map<Long, Employee> pool = new LinkedHashMap<>();
+        employees.findByAreaIdAndActiveTrueAndRoleInOrderByLastNameAscFirstNameAsc(areaId, STAFF).stream()
+                .filter(Employee::isStoreStaff).forEach(e -> pool.put(e.getId(), e));
+        Map<Long, Store> worksAt = new HashMap<>();
+        for (ScheduleEntry s : shifts.findPublishedOn(areaId, date)) {
+            Employee e = s.getEmployee();
+            if (s.getType() == DayType.WORK && s.getStore() != null && e.isStoreStaff()) {
+                pool.putIfAbsent(e.getId(), e);
+                worksAt.putIfAbsent(e.getId(), s.getStore());
+            }
+        }
+        Map<Long, TimeEntry> entries = new HashMap<>();
+        repository.findForArea(null, date, date).forEach(t -> entries.put(t.getEmployee().getId(), t));
+
+        List<Store> areaStores = stores.findByAreaIdOrderByNameAsc(areaId).stream().filter(Store::isActive).toList();
+        List<List<String>> storeNames = new ArrayList<>();
+        for (Store st : areaStores) {
+            List<String> names = new ArrayList<>();
+            names.add(st.getName());
+            if (st.getCode() != null && !st.getCode().isBlank()) {
+                names.add(st.getCode());
+            }
+            storeNames.add(names);
+        }
+
+        List<TimeClockDtos.CameraLine> lines = new ArrayList<>();
+        for (CameraSheet.StoreRow row : sheetRows) {
+            int index = NameMatch.store(row.store(), storeNames);
+            Store store = index < 0 ? null : areaStores.get(index);
+            for (CameraSheet.Seen seen : CameraSheet.people(row.scheduled(), row.openTime())) {
+                List<NameMatch.Person> people = new ArrayList<>();
+                for (Employee e : pool.values()) {
+                    Store at = worksAt.get(e.getId());
+                    people.add(new NameMatch.Person(e.getId(), e.getFirstName(), e.getLastName(),
+                            store != null && at != null && at.getId().equals(store.getId()), at != null));
+                }
+                NameMatch.Result match = NameMatch.find(seen.name(), people);
+                lines.add(new TimeClockDtos.CameraLine(lines.size() + 1, row.store(),
+                        store == null ? null : store.getId(), store == null ? null : store.getName(), seen.name(),
+                        seen.time(), seen.sharedTime(), match.sure(), match.candidates()));
+            }
+        }
+
+        List<TimeClockDtos.CameraPerson> people = pool.values().stream()
+                .sorted(Comparator.comparing(Employee::getFullName, String.CASE_INSENSITIVE_ORDER))
+                .map(e -> {
+                    Store at = worksAt.get(e.getId());
+                    TimeEntry t = entries.get(e.getId());
+                    return new TimeClockDtos.CameraPerson(e.getId(), e.getFullName(), e.getEmployeeCode(),
+                            at == null ? null : at.getName(), at != null, t == null ? null : t.getClockIn(),
+                            t == null ? null : t.getClockedInBy());
+                })
+                .toList();
+        String areaName = areaStores.isEmpty() || areaStores.get(0).getArea() == null ? null
+                : areaStores.get(0).getArea().getName();
+        return new TimeClockDtos.CameraPreview(date, areaId, areaName, sheetRows.size(), lines, people);
+    }
+
+    /**
+     * Clocks in the people back office confirmed from the camera sheet, at the time the camera team wrote. The
+     * camera sheet only fills gaps: whoever is already clocked in that day (from the stores' sheet or by hand) is
+     * left as they were. Someone confirmed twice gets their earliest time.
+     */
+    @Transactional
+    public TimeClockDtos.CameraResult cameraConfirm(TimeClockDtos.CameraConfirmRequest request) {
+        CurrentUser user = requireEditor();
+        LocalDate date = request.date();
+        if (date.isAfter(LocalDate.now(zone))) {
+            throw new BusinessRuleException("You can't clock people in for a day that hasn't come yet.");
+        }
+        Map<Long, LocalTime> firstSeen = new LinkedHashMap<>();
+        for (TimeClockDtos.CameraEntry entry : request.entries()) {
+            firstSeen.merge(entry.employeeId(), entry.time().truncatedTo(ChronoUnit.MINUTES),
+                    (a, b) -> b.isBefore(a) ? b : a);
+        }
+        String by = "Camera · " + user.fullName();
+        if (by.length() > BY_LENGTH) {
+            by = by.substring(0, BY_LENGTH);
+        }
+        int saved = 0;
+        int alreadyIn = 0;
+        for (Map.Entry<Long, LocalTime> seen : firstSeen.entrySet()) {
+            Employee e = employees.findById(seen.getKey())
+                    .orElseThrow(() -> new ResourceNotFoundException("Employee", seen.getKey()));
+            if (!e.isStoreStaff()) {
+                throw new BusinessRuleException(e.getFullName() + " isn't store staff who works shifts, so they "
+                        + "aren't clocked in.");
+            }
+            if (repository.findByEmployeeIdAndWorkDate(e.getId(), date).isPresent()) {
+                alreadyIn++;
+                continue;
+            }
+            Store scheduled = scheduledStore(e, date);
+            TimeEntry t = new TimeEntry();
+            t.setEmployee(e);
+            t.setWorkDate(date);
+            t.setStore(scheduled != null ? scheduled : e.getHomeStore());
+            t.setClockIn(seen.getValue());
+            t.setClockedInBy(by);
+            settleLateness(t, scheduled != null);
+            repository.save(t);
+            saved++;
+        }
+        log.info("{} clocked in {} from the camera sheet for {} ({} already in)", user.email(), saved, date,
+                alreadyIn);
+        return new TimeClockDtos.CameraResult(date, saved, alreadyIn);
     }
 
     /** Clocks someone out (optional). Time defaults to now. */

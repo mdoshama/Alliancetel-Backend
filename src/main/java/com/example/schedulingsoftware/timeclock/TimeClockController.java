@@ -28,6 +28,7 @@ import lombok.RequiredArgsConstructor;
 public class TimeClockController {
 
     private final TimeClockService service;
+    private final StoreLogService storeLogs;
 
     /** The day's sheet (default today); admins and back office: all areas or one; managers: their own. */
     @GetMapping
@@ -51,6 +52,41 @@ public class TimeClockController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date)
             throws IOException {
         return service.importSheet(date, file.getBytes());
+    }
+
+    // ---------- The daily store log (Camera) ----------
+
+    /** Each store's log for the day (default today): opened, cleaning, inventory, uniform, deposit, closed. */
+    @GetMapping("/store-logs")
+    public List<StoreLogDtos.View> storeLogs(@RequestParam(required = false) Long areaId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return storeLogs.day(areaId, date);
+    }
+
+    /** Back office and admins save a store's log for a day. */
+    @PutMapping("/store-logs/{storeId}/{date}")
+    public StoreLogDtos.View saveStoreLog(@PathVariable Long storeId,
+            @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @Valid @RequestBody StoreLogDtos.SaveRequest request) {
+        return storeLogs.save(storeId, date, request);
+    }
+
+    /**
+     * Reads the camera team's Excel sheet for one area and one day (default today) and says who each written name
+     * most likely is. Nothing is saved: back office checks the list and confirms.
+     */
+    @PostMapping(path = "/camera/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public TimeClockDtos.CameraPreview cameraPreview(@RequestParam("file") MultipartFile file,
+            @RequestParam Long areaId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date)
+            throws IOException {
+        return service.cameraPreview(areaId, date, file.getBytes());
+    }
+
+    /** Clocks in the people confirmed from the camera sheet; whoever is already clocked in is left as they were. */
+    @PostMapping("/camera/confirm")
+    public TimeClockDtos.CameraResult cameraConfirm(@Valid @RequestBody TimeClockDtos.CameraConfirmRequest request) {
+        return service.cameraConfirm(request);
     }
 
     @PostMapping("/{id}/clock-out")
