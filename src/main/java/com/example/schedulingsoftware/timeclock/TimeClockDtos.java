@@ -42,6 +42,8 @@ public final class TimeClockDtos {
      * @param cameraIn    when the camera showed them coming in; kept apart from {@code clockIn}, their own clock-in
      * @param cameraOut   when the camera showed them leaving
      * @param cameraLate  minutes late by the camera time
+     * @param uniformOk   their uniform was right (true) or something was missing (false); null until looked at
+     * @param uniformMissing what was missing: "SHIRT", "JACKET", "PANT", "SHOES", "NAME_TAG"
      * @param penaltyWaived an admin excused the penalty (it isn't counted)
      * @param penaltyNote why it was excused
      */
@@ -50,7 +52,8 @@ public final class TimeClockDtos {
             LocalTime clockOut, String clockedInBy, String clockedOutBy, String note, int minutesLate,
             boolean missing, Double hoursWorked, String role, boolean trainee, Long areaId, Long homeStoreId,
             String dayNote, boolean changed, BigDecimal penalty, boolean penaltyWaived, String penaltyNote,
-            Long cameraEntryId, LocalTime cameraIn, LocalTime cameraOut, int cameraLate) {
+            Long cameraEntryId, LocalTime cameraIn, LocalTime cameraOut, int cameraLate, Boolean uniformOk,
+            List<String> uniformMissing) {
     }
 
     /**
@@ -233,6 +236,12 @@ public final class TimeClockDtos {
     /** The camera time of someone's day: when they came in and (optional) when they left. */
     public record CameraClockRequest(@NotNull Long employeeId, @NotNull LocalDate date, @NotNull LocalTime clockIn,
             LocalTime clockOut) {
+    }
+
+    /**
+     * Someone's uniform as the camera shows it: right, or what is missing. Both empty clears it (not looked at).
+     */
+    public record UniformRequest(Boolean ok, @Size(max = 10) List<String> missing) {
     }
 
     /** One confirmed line: this person was seen at this time. */

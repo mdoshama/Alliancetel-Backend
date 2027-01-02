@@ -66,6 +66,13 @@ public class CameraEntry {
     @Column(length = 120)
     private String clockedInBy;
 
+    /** The uniform was right (true) or something was missing (false); null until it is looked at. */
+    private Boolean uniformOk;
+
+    /** What was missing from the uniform, as codes joined by commas ("JACKET,NAME_TAG"). */
+    @Column(length = 80)
+    private String uniformMissing;
+
     /** Minutes late by the camera time, by the rule in force when it was entered (0 = on time). */
     private Integer lateMinutes;
 

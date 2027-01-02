@@ -95,6 +95,12 @@ public class TimeClockController {
         return service.cameraClock(request);
     }
 
+    /** Back office marks someone's uniform for the day: right, or what is missing (on their camera record). */
+    @PutMapping("/camera/entry/{id}/uniform")
+    public TimeClockDtos.Row cameraUniform(@PathVariable Long id, @Valid @RequestBody TimeClockDtos.UniformRequest request) {
+        return service.cameraUniform(id, request);
+    }
+
     /** Removes a camera time entered by mistake. */
     @DeleteMapping("/camera/entry/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

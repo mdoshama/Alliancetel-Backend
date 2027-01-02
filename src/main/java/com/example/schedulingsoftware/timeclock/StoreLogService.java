@@ -19,6 +19,8 @@ import com.example.schedulingsoftware.auth.CurrentUser;
 import com.example.schedulingsoftware.common.BusinessRuleException;
 import com.example.schedulingsoftware.common.InputRules;
 import com.example.schedulingsoftware.common.ResourceNotFoundException;
+import com.example.schedulingsoftware.employee.Employee;
+import com.example.schedulingsoftware.employee.EmployeeRepository;
 import com.example.schedulingsoftware.store.Store;
 import com.example.schedulingsoftware.store.StoreDayHours;
 import com.example.schedulingsoftware.store.StoreRepository;
@@ -30,15 +32,21 @@ import com.example.schedulingsoftware.store.StoreRepository;
 @Service
 public class StoreLogService {
 
+    /** The kinds of cleaning back office can tick, in the order they are shown. */
+    public static final List<String> CLEANING = List.of("SWEEP", "MOP", "DUST", "TRASH", "DEEP_CLEAN");
+
     private final StoreDayLogRepository logs;
     private final StoreRepository stores;
+    private final EmployeeRepository employees;
     private final AccessPolicy accessPolicy;
     private final ZoneId zone;
 
-    public StoreLogService(StoreDayLogRepository logs, StoreRepository stores, AccessPolicy accessPolicy,
+    public StoreLogService(StoreDayLogRepository logs, StoreRepository stores, EmployeeRepository employees,
+            AccessPolicy accessPolicy,
             @Value("${alliancetel.scheduling.zone:America/Los_Angeles}") String zone) {
         this.logs = logs;
         this.stores = stores;
+        this.employees = employees;
         this.accessPolicy = accessPolicy;
         this.zone = ZoneId.of(zone);
     }
@@ -75,17 +83,21 @@ public class StoreLogService {
             created.setLogDate(date);
             return created;
         });
-        line.setOpenedAt(minute(request.openedAt()));
-        line.setClosedAt(minute(request.closedAt()));
         // "Not done" and a time can't both stand: not done wins, as it is the later tap.
         line.setCleaningNotDone(request.cleaningNotDone());
         line.setCleaningAt(request.cleaningNotDone() ? null : minute(request.cleaningAt()));
+        // Only the kinds on the list are kept, in the list's order.
+        List<String> kinds = request.cleaningNotDone() || request.cleaningTypes() == null ? List.of()
+                : CLEANING.stream().filter(request.cleaningTypes()::contains).toList();
+        line.setCleaningTypes(kinds.isEmpty() ? null : String.join(",", kinds));
         line.setInventoryNotDone(request.inventoryNotDone());
         line.setInventoryAt(request.inventoryNotDone() ? null : minute(request.inventoryAt()));
         line.setDepositNotDone(request.depositNotDone());
         line.setDepositAt(request.depositNotDone() ? null : minute(request.depositAt()));
-        line.setUniformOk(request.uniformOk());
-        line.setUniformNote(InputRules.clean(request.uniformNote()));
+        Employee depositBy = request.depositNotDone() || request.depositById() == null ? null
+                : employees.findById(request.depositById())
+                        .orElseThrow(() -> new ResourceNotFoundException("Employee", request.depositById()));
+        line.setDepositBy(depositBy);
         line.setCameraOffline(request.cameraOffline());
         line.setNote(InputRules.clean(request.note()));
         line.setUpdatedBy(user.fullName());
@@ -105,16 +117,19 @@ public class StoreLogService {
         String areaName = st.getArea() == null ? null : st.getArea().getName();
         if (l == null) {
             return new StoreLogDtos.View(st.getId(), st.getName(), st.getDisplayColor(), areaId, areaName, open,
-                    opens, closes, date, null, null, null, false, null, false, null, false, null, null, false, null,
+                    opens, closes, date, null, false, List.of(), null, false, null, false, null, null, false, null,
                     0, null, null);
         }
-        int done = (l.getOpenedAt() != null ? 1 : 0) + (l.getClosedAt() != null ? 1 : 0)
-                + (l.getCleaningAt() != null || l.isCleaningNotDone() ? 1 : 0)
+        int done = (l.getCleaningAt() != null || l.isCleaningNotDone() ? 1 : 0)
                 + (l.getInventoryAt() != null || l.isInventoryNotDone() ? 1 : 0)
-                + (l.getDepositAt() != null || l.isDepositNotDone() ? 1 : 0) + (l.getUniformOk() != null ? 1 : 0);
+                + (l.getDepositAt() != null || l.isDepositNotDone() ? 1 : 0);
+        List<String> kinds = l.getCleaningTypes() == null || l.getCleaningTypes().isBlank() ? List.of()
+                : List.of(l.getCleaningTypes().split(","));
+        Employee by = l.getDepositBy();
         return new StoreLogDtos.View(st.getId(), st.getName(), st.getDisplayColor(), areaId, areaName, open, opens,
-                closes, date, l.getOpenedAt(), l.getClosedAt(), l.getCleaningAt(), l.isCleaningNotDone(),
-                l.getInventoryAt(), l.isInventoryNotDone(), l.getDepositAt(), l.isDepositNotDone(), l.getUniformOk(),
-                l.getUniformNote(), l.isCameraOffline(), l.getNote(), done, l.getUpdatedBy(), l.getUpdatedAt());
+                closes, date, l.getCleaningAt(), l.isCleaningNotDone(), kinds, l.getInventoryAt(),
+                l.isInventoryNotDone(), l.getDepositAt(), l.isDepositNotDone(), by == null ? null : by.getId(),
+                by == null ? null : by.getFullName(), l.isCameraOffline(), l.getNote(), done, l.getUpdatedBy(),
+                l.getUpdatedAt());
     }
 }

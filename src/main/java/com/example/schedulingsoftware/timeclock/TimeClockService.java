@@ -264,7 +264,8 @@ public class TimeClockService {
                 camera == null ? null : camera.getPenaltyNote(),
                 camera == null ? null : camera.getId(), camera == null ? null : camera.getClockIn(),
                 camera == null ? null : camera.getClockOut(),
-                camera == null || camera.getLateMinutes() == null ? 0 : camera.getLateMinutes());
+                camera == null || camera.getLateMinutes() == null ? 0 : camera.getLateMinutes(),
+                camera == null ? null : camera.getUniformOk(), uniformMissing(camera));
     }
 
     // ---------- Late minutes and the penalty ----------
@@ -850,6 +851,29 @@ public class TimeClockService {
         log.info("{} entered the camera time of {} on {}: in {}, out {}", user.email(), e.getEmployeeCode(), date,
                 in, out);
         return rowOf(e, date);
+    }
+
+    /** The parts of the uniform back office can mark as missing, in the order they are shown. */
+    static final List<String> UNIFORM = List.of("SHIRT", "JACKET", "PANT", "SHOES", "NAME_TAG");
+
+    private static List<String> uniformMissing(CameraEntry camera) {
+        return camera == null || camera.getUniformMissing() == null || camera.getUniformMissing().isBlank()
+                ? List.of() : List.of(camera.getUniformMissing().split(","));
+    }
+
+    /**
+     * Someone's uniform for the day, as the camera shows it: right, or what is missing (anything missing means it
+     * isn't right). Kept on their camera record, so the camera time is entered first.
+     */
+    @Transactional
+    public Row cameraUniform(Long cameraEntryId, TimeClockDtos.UniformRequest request) {
+        requireEditor();
+        CameraEntry c = camera(cameraEntryId);
+        List<String> missing = request.missing() == null ? List.of()
+                : UNIFORM.stream().filter(request.missing()::contains).toList();
+        c.setUniformMissing(missing.isEmpty() ? null : String.join(",", missing));
+        c.setUniformOk(!missing.isEmpty() ? Boolean.FALSE : request.ok());
+        return rowOf(c.getEmployee(), c.getWorkDate());
     }
 
     /** Removes a camera time entered by mistake (with its penalty). Their own clock-in by NTID stays. */

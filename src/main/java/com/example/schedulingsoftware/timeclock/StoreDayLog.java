@@ -6,6 +6,7 @@ import java.time.LocalTime;
 
 import org.hibernate.annotations.ColumnDefault;
 
+import com.example.schedulingsoftware.employee.Employee;
 import com.example.schedulingsoftware.store.Store;
 
 import jakarta.persistence.Column;
@@ -25,9 +26,9 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * What back office saw on a store's cameras on one day: when it opened and closed, when it was cleaned, when the
- * inventory and the deposit were done, and whether the uniform was right. One line per store per day (it replaces
- * the camera team's Excel log). Who clocked in and out is kept apart, on {@link TimeEntry}.
+ * What back office saw on a store's cameras on one day: when and how it was cleaned, when the inventory was done,
+ * and who made the deposit and when. One line per store per day (it replaces the camera team's Excel log). Who
+ * came in and left, and each person's uniform, are kept per person on {@link CameraEntry}.
  */
 @Entity
 @Table(name = "store_day_logs", uniqueConstraints = @UniqueConstraint(name = "uk_store_day_log_store_date",
@@ -48,12 +49,12 @@ public class StoreDayLog {
     @Column(name = "log_date", nullable = false)
     private LocalDate logDate;
 
-    private LocalTime openedAt;
-
-    private LocalTime closedAt;
-
     /** When the store was cleaned; empty with {@link #cleaningNotDone} when it wasn't. */
     private LocalTime cleaningAt;
+
+    /** What the cleaning was, as codes joined by commas ("SWEEP,MOP"); see {@link StoreLogService#CLEANING}. */
+    @Column(length = 120)
+    private String cleaningTypes;
 
     @Column(nullable = false)
     @ColumnDefault("false")
@@ -67,16 +68,14 @@ public class StoreDayLog {
 
     private LocalTime depositAt;
 
+    /** Who made the deposit. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "deposit_by_id")
+    private Employee depositBy;
+
     @Column(nullable = false)
     @ColumnDefault("false")
     private boolean depositNotDone;
-
-    /** The uniform was right (true) or not (false); null until it is looked at. */
-    private Boolean uniformOk;
-
-    /** What was wrong with the uniform, or who it was about. */
-    @Column(length = 120)
-    private String uniformNote;
 
     /** The store's cameras couldn't be watched that day. */
     @Column(nullable = false)
