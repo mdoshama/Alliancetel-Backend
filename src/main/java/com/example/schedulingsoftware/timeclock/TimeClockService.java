@@ -38,6 +38,8 @@ import com.example.schedulingsoftware.employee.EmployeeRepository;
 import com.example.schedulingsoftware.employee.Role;
 import com.example.schedulingsoftware.live.LiveUpdates;
 import com.example.schedulingsoftware.notify.ScheduleNotifier;
+import com.example.schedulingsoftware.schedule.BorrowedShift;
+import com.example.schedulingsoftware.schedule.BorrowedShiftRepository;
 import com.example.schedulingsoftware.schedule.DayType;
 import com.example.schedulingsoftware.schedule.ScheduleEntry;
 import com.example.schedulingsoftware.schedule.ScheduleEntryRepository;
@@ -65,6 +67,7 @@ public class TimeClockService {
 
     private final TimeEntryRepository repository;
     private final CameraEntryRepository cameraEntries;
+    private final BorrowedShiftRepository borrowedShifts;
     private final LatePenaltySettingsRepository penaltySettings;
     private final ScheduleEntryRepository shifts;
     private final EmployeeRepository employees;
@@ -78,6 +81,7 @@ public class TimeClockService {
     private final int graceMinutes;
 
     public TimeClockService(TimeEntryRepository repository, CameraEntryRepository cameraEntries,
+            BorrowedShiftRepository borrowedShifts,
             LatePenaltySettingsRepository penaltySettings,
             ScheduleEntryRepository shifts,
             EmployeeRepository employees, StoreRepository stores, AccessPolicy accessPolicy,
@@ -87,6 +91,7 @@ public class TimeClockService {
             @Value("${alliancetel.time-clock.grace-minutes:10}") int graceMinutes) {
         this.repository = repository;
         this.cameraEntries = cameraEntries;
+        this.borrowedShifts = borrowedShifts;
         this.penaltySettings = penaltySettings;
         this.shifts = shifts;
         this.employees = employees;
@@ -127,12 +132,27 @@ public class TimeClockService {
             dayOf.putIfAbsent(s.getEmployee().getId(), s);
         }
 
+        // People brought into another area for the day: they count at the store they cover, not at home.
+        Map<Long, BorrowedShift> awayTo = new HashMap<>();
+        borrowedShifts.findByWorkDateBetween(date, date).forEach(b -> awayTo.put(b.getEmployee().getId(), b));
+
         List<Row> rows = new ArrayList<>();
         List<Row> out = new ArrayList<>();
         Set<Long> placed = new HashSet<>();
+        for (BorrowedShift b : awayTo.values()) {
+            Employee e = b.getEmployee();
+            Store at = b.getStore();
+            boolean inView = areaId == null ? at.getArea() == null || at.getArea().isActive()
+                    : at.getArea() != null && areaId.equals(at.getArea().getId());
+            if (inView && e.isActive()) {
+                rows.add(row(e, at, true, byEmployee.get(e.getId()), date, today, now, null, rule,
+                        cameraOf.get(e.getId())));
+            }
+            placed.add(e.getId());
+        }
         for (ScheduleEntry shift : dayOf.values()) {
             Employee e = shift.getEmployee();
-            if (!e.isActive() || !e.isStoreStaff()) {
+            if (!e.isActive() || !e.isStoreStaff() || awayTo.containsKey(e.getId())) {
                 continue;
             }
             if (shift.getType() == DayType.WORK) {
@@ -1026,6 +1046,97 @@ public class TimeClockService {
     }
 
     /**
+     * Who can be put to work at a store that day: the store staff of every area that is on, with where each works
+     * that day. The store's own area comes first (people who are off, then people at another store), then the other
+     * areas (universal floaters first), A to Z. People already at the store are left out.
+     */
+    @Transactional(readOnly = true)
+    public List<TimeClockDtos.BringCandidate> bringCandidates(Long storeId, LocalDate date) {
+        requireChanger();
+        Store store = storeService.getStore(storeId);
+        Long storeArea = store.getArea() == null ? null : store.getArea().getId();
+        requireChangerOfArea(storeArea);
+        Map<Long, ScheduleEntry> dayOf = new HashMap<>();
+        shifts.findPublishedOn(null, date).forEach(s -> dayOf.putIfAbsent(s.getEmployee().getId(), s));
+        Map<Long, BorrowedShift> awayTo = new HashMap<>();
+        borrowedShifts.findByWorkDateBetween(date, date).forEach(b -> awayTo.put(b.getEmployee().getId(), b));
+        List<TimeClockDtos.BringCandidate> list = new ArrayList<>();
+        for (Employee e : employees.findAll()) {
+            if (!e.isStoreStaff() || e.getArea() == null || !e.getArea().isActive()) {
+                continue;
+            }
+            BorrowedShift away = awayTo.get(e.getId());
+            ScheduleEntry own = dayOf.get(e.getId());
+            Store at = away != null ? away.getStore()
+                    : own != null && own.getType() == DayType.WORK ? own.getStore() : null;
+            if (at != null && at.getId().equals(storeId)) {
+                continue;
+            }
+            list.add(new TimeClockDtos.BringCandidate(e.getId(), e.getFullName(), e.getEmployeeCode(),
+                    e.getArea().getId(), e.getArea().getName(), e.getArea().getId().equals(storeArea), at != null,
+                    at == null ? null : at.getName(), away != null, e.isUniversalFloater()));
+        }
+        list.sort(Comparator.comparing((TimeClockDtos.BringCandidate c) -> !c.sameArea())
+                .thenComparing(TimeClockDtos.BringCandidate::working)
+                .thenComparing(c -> !c.universalFloater())
+                .thenComparing(TimeClockDtos.BringCandidate::areaName, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(TimeClockDtos.BringCandidate::name, String.CASE_INSENSITIVE_ORDER));
+        return list;
+    }
+
+    /**
+     * Puts someone from any area to work at a store on the day. Someone of the store's own area is placed on its
+     * schedule (as {@link #place}); someone of another area is brought in for the day: they stay on their own
+     * area's schedule, count at this store that day, and both schedules show it.
+     */
+    @Transactional
+    public void bring(TimeClockDtos.PlaceRequest request) {
+        CurrentUser user = requireChanger();
+        LocalDate date = requireChangeable(request.date());
+        Employee e = employees.findById(request.employeeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", request.employeeId()));
+        Store store = storeService.getStore(request.storeId());
+        Long storeArea = store.getArea() == null ? null : store.getArea().getId();
+        if (e.getArea() != null && e.getArea().getId().equals(storeArea)) {
+            // Back home from covering elsewhere, if they were.
+            borrowedShifts.findByEmployeeIdAndWorkDate(e.getId(), date).ifPresent(borrowedShifts::delete);
+            borrowedShifts.flush();
+            place(request);
+            return;
+        }
+        requireChangerOfArea(storeArea);
+        if (!e.isStoreStaff() || e.getArea() == null) {
+            throw new BusinessRuleException(e.getFullName() + " doesn't work store shifts.");
+        }
+        if (!store.isActive() || !store.isOpenOn(date)) {
+            throw new BusinessRuleException(store.getName() + " is closed that day.");
+        }
+        if (borrowedShifts.existsByEmployeeIdAndWorkDate(e.getId(), date)) {
+            throw new BusinessRuleException(e.getFirstName() + " is already covering another store that day.");
+        }
+        BorrowedShift b = new BorrowedShift();
+        b.setEmployee(e);
+        b.setStore(store);
+        b.setWorkDate(date);
+        b.setCreatedBy(user.fullName());
+        b.setCreatedAt(java.time.Instant.now());
+        borrowedShifts.save(b);
+        log.info("{} brought {} in to {} on {}", user.email(), e.getEmployeeCode(), store.getName(), date);
+    }
+
+    /** Sends back someone brought in from another area for the day: they count at home again. */
+    @Transactional
+    public void sendBack(Long employeeId, LocalDate requestedDate) {
+        CurrentUser user = requireChanger();
+        LocalDate date = requireChangeable(requestedDate);
+        BorrowedShift b = borrowedShifts.findByEmployeeIdAndWorkDate(employeeId, date)
+                .orElseThrow(() -> new BusinessRuleException("They aren't covering another area that day."));
+        requireChangerOfArea(b.getStore().getArea() == null ? null : b.getStore().getArea().getId());
+        log.info("{} sent employee {} back from {} on {}", user.email(), employeeId, b.getStore().getName(), date);
+        borrowedShifts.delete(b);
+    }
+
+    /**
      * Sends the changes: everyone whose day changed (on the schedules of that day) gets a message with just what
      * changed, as when a manager changes a published week. Returns how many people were told.
      */
@@ -1133,6 +1244,12 @@ public class TimeClockService {
     }
 
     private Store scheduledStore(Employee e, LocalDate date) {
+        // Brought into another area that day: the store they cover is where they work.
+        Store covering = borrowedShifts.findByEmployeeIdAndWorkDate(e.getId(), date).map(BorrowedShift::getStore)
+                .orElse(null);
+        if (covering != null) {
+            return covering;
+        }
         return shifts.findPublishedDay(e.getId(), date).stream()
                 .filter(s -> s.getType() == com.example.schedulingsoftware.schedule.DayType.WORK)
                 .map(ScheduleEntry::getStore).filter(java.util.Objects::nonNull).findFirst().orElse(null);

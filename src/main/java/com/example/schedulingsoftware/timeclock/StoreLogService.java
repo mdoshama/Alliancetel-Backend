@@ -90,18 +90,22 @@ public class StoreLogService {
         List<String> kinds = request.cleaningNotDone() || request.cleaningTypes() == null ? List.of()
                 : CLEANING.stream().filter(request.cleaningTypes()::contains).toList();
         line.setCleaningTypes(kinds.isEmpty() ? null : String.join(",", kinds));
+        line.setCleaningBy(request.cleaningNotDone() ? null : person(request.cleaningById()));
         line.setInventoryNotDone(request.inventoryNotDone());
         line.setInventoryAt(request.inventoryNotDone() ? null : minute(request.inventoryAt()));
         line.setDepositNotDone(request.depositNotDone());
         line.setDepositAt(request.depositNotDone() ? null : minute(request.depositAt()));
-        Employee depositBy = request.depositNotDone() || request.depositById() == null ? null
-                : employees.findById(request.depositById())
-                        .orElseThrow(() -> new ResourceNotFoundException("Employee", request.depositById()));
-        line.setDepositBy(depositBy);
+        line.setDepositBy(request.depositNotDone() ? null : person(request.depositById()));
         line.setCameraOffline(request.cameraOffline());
         line.setNote(InputRules.clean(request.note()));
         line.setUpdatedBy(user.fullName());
         return view(store, date, logs.save(line));
+    }
+
+    /** The person a "by whom" names; null when nobody is picked. */
+    private Employee person(Long employeeId) {
+        return employeeId == null ? null : employees.findById(employeeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", employeeId));
     }
 
     private static LocalTime minute(LocalTime time) {
@@ -117,19 +121,21 @@ public class StoreLogService {
         String areaName = st.getArea() == null ? null : st.getArea().getName();
         if (l == null) {
             return new StoreLogDtos.View(st.getId(), st.getName(), st.getDisplayColor(), areaId, areaName, open,
-                    opens, closes, date, null, false, List.of(), null, false, null, false, null, null, false, null,
-                    0, null, null);
+                    opens, closes, date, null, false, List.of(), null, null, null, false, null, false, null, null,
+                    false, null, 0, null, null);
         }
         int done = (l.getCleaningAt() != null || l.isCleaningNotDone() ? 1 : 0)
                 + (l.getInventoryAt() != null || l.isInventoryNotDone() ? 1 : 0)
                 + (l.getDepositAt() != null || l.isDepositNotDone() ? 1 : 0);
         List<String> kinds = l.getCleaningTypes() == null || l.getCleaningTypes().isBlank() ? List.of()
                 : List.of(l.getCleaningTypes().split(","));
+        Employee cleaner = l.getCleaningBy();
         Employee by = l.getDepositBy();
         return new StoreLogDtos.View(st.getId(), st.getName(), st.getDisplayColor(), areaId, areaName, open, opens,
-                closes, date, l.getCleaningAt(), l.isCleaningNotDone(), kinds, l.getInventoryAt(),
-                l.isInventoryNotDone(), l.getDepositAt(), l.isDepositNotDone(), by == null ? null : by.getId(),
-                by == null ? null : by.getFullName(), l.isCameraOffline(), l.getNote(), done, l.getUpdatedBy(),
-                l.getUpdatedAt());
+                closes, date, l.getCleaningAt(), l.isCleaningNotDone(), kinds,
+                cleaner == null ? null : cleaner.getId(), cleaner == null ? null : cleaner.getFullName(),
+                l.getInventoryAt(), l.isInventoryNotDone(), l.getDepositAt(), l.isDepositNotDone(),
+                by == null ? null : by.getId(), by == null ? null : by.getFullName(), l.isCameraOffline(),
+                l.getNote(), done, l.getUpdatedBy(), l.getUpdatedAt());
     }
 }

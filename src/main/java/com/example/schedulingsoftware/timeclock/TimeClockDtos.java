@@ -169,6 +169,17 @@ public final class TimeClockDtos {
     public record PlaceRequest(@NotNull Long employeeId, @NotNull LocalDate date, @NotNull Long storeId) {
     }
 
+    /**
+     * Someone who can be put to work at a store on a day: store staff of every area that is on.
+     *
+     * @param sameArea they belong to the store's own area (the others are brought in for the day)
+     * @param working  they work that day; {@code where} is the store (their own, or the one they cover)
+     * @param away     already brought into another area that day, so they can't be taken
+     */
+    public record BringCandidate(Long employeeId, String name, String employeeCode, Long areaId, String areaName,
+            boolean sameArea, boolean working, String where, boolean away, boolean universalFloater) {
+    }
+
     /** Sends the day's changes to the people whose days changed. */
     public record PublishRequest(Long areaId, @NotNull LocalDate date) {
     }

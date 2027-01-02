@@ -21,19 +21,21 @@ public final class StoreLogDtos {
      * @param open          the store is open that day (not closed for a holiday)
      * @param opensAt       when it should open and {@code closesAt} close, by its hours
      * @param cleaningTypes what the cleaning was ("SWEEP", "MOP", "DUST", "TRASH", "DEEP_CLEAN")
+     * @param cleaningById  who did the cleaning
      * @param depositById   who made the deposit
      * @param done          how many of the three checks are filled (cleaning, inventory, deposit)
      */
     public record View(Long storeId, String storeName, String storeColor, Long areaId, String areaName, boolean open,
             LocalTime opensAt, LocalTime closesAt, LocalDate date, LocalTime cleaningAt, boolean cleaningNotDone,
-            List<String> cleaningTypes, LocalTime inventoryAt, boolean inventoryNotDone, LocalTime depositAt,
-            boolean depositNotDone, Long depositById, String depositByName, boolean cameraOffline, String note,
-            int done, String updatedBy, Instant updatedAt) {
+            List<String> cleaningTypes, Long cleaningById, String cleaningByName, LocalTime inventoryAt,
+            boolean inventoryNotDone, LocalTime depositAt, boolean depositNotDone, Long depositById,
+            String depositByName, boolean cameraOffline, String note, int done, String updatedBy,
+            Instant updatedAt) {
     }
 
     /** The store's log as back office leaves it: the whole line is saved each time. */
     public record SaveRequest(LocalTime cleaningAt, boolean cleaningNotDone, @Size(max = 10) List<String> cleaningTypes,
-            LocalTime inventoryAt, boolean inventoryNotDone, LocalTime depositAt, boolean depositNotDone,
+            Long cleaningById, LocalTime inventoryAt, boolean inventoryNotDone, LocalTime depositAt, boolean depositNotDone,
             Long depositById, boolean cameraOffline,
             @Size(max = 255) @Pattern(regexp = InputRules.SAFE_TEXT, message = InputRules.SAFE_TEXT_MSG) String note) {
     }

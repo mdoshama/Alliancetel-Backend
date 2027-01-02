@@ -184,6 +184,31 @@ public class TimeClockController {
         service.place(request);
     }
 
+    /** Who can be put to work at a store that day: store staff of every area (the store's own area first). */
+    @GetMapping("/day/candidates")
+    public List<TimeClockDtos.BringCandidate> bringCandidates(@RequestParam Long storeId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return service.bringCandidates(storeId, date);
+    }
+
+    /**
+     * Puts someone from any area to work at a store that day: the store's own people are placed on its schedule,
+     * people of another area are brought in for the day (both schedules show it).
+     */
+    @PostMapping("/day/bring")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void bring(@Valid @RequestBody TimeClockDtos.PlaceRequest request) {
+        service.bring(request);
+    }
+
+    /** Sends back someone brought in from another area for the day. */
+    @DeleteMapping("/day/brought/{employeeId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void sendBack(@PathVariable Long employeeId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        service.sendBack(employeeId, date);
+    }
+
     /** Sends the day's changes to the people whose days changed. */
     @PostMapping("/day/publish")
     public TimeClockDtos.PublishResult publish(@Valid @RequestBody TimeClockDtos.PublishRequest request) {

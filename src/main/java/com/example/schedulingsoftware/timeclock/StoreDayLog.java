@@ -56,6 +56,11 @@ public class StoreDayLog {
     @Column(length = 120)
     private String cleaningTypes;
 
+    /** Who did the cleaning. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "cleaning_by_id")
+    private Employee cleaningBy;
+
     @Column(nullable = false)
     @ColumnDefault("false")
     private boolean cleaningNotDone;

@@ -22,5 +22,8 @@ public interface BorrowedShiftRepository extends JpaRepository<BorrowedShift, Lo
 
     boolean existsByEmployeeIdAndWorkDate(Long employeeId, LocalDate workDate);
 
+    /** Where someone is covering on a day, if they were brought into another area. */
+    java.util.Optional<BorrowedShift> findByEmployeeIdAndWorkDate(Long employeeId, LocalDate workDate);
+
     List<BorrowedShift> findByWorkDateBetween(LocalDate from, LocalDate to);
 }
