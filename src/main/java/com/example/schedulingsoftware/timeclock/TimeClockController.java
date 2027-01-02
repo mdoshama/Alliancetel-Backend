@@ -89,6 +89,19 @@ public class TimeClockController {
         return service.cameraConfirm(request);
     }
 
+    /** Back office enters (or corrects) the camera time of someone's day. Their own clock-in is a separate record. */
+    @PutMapping("/camera/entry")
+    public TimeClockDtos.Row cameraClock(@Valid @RequestBody TimeClockDtos.CameraClockRequest request) {
+        return service.cameraClock(request);
+    }
+
+    /** Removes a camera time entered by mistake. */
+    @DeleteMapping("/camera/entry/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void cameraRemove(@PathVariable Long id) {
+        service.cameraRemove(id);
+    }
+
     @PostMapping("/{id}/clock-out")
     public TimeClockDtos.Row clockOut(@PathVariable Long id, @RequestBody(required = false) TimeClockDtos.ClockOutRequest body) {
         return service.clockOut(id, body == null ? null : body.time());
@@ -119,7 +132,7 @@ public class TimeClockController {
         return service.savePenaltyRule(request);
     }
 
-    /** Admins excuse one late penalty (or charge it again). */
+    /** Admins excuse one late penalty (or charge it again). The id is the camera entry's: penalties come from it. */
     @PostMapping("/{id}/penalty")
     public TimeClockDtos.Row waivePenalty(@PathVariable Long id, @Valid @RequestBody TimeClockDtos.WaiveRequest request) {
         return service.waivePenalty(id, request);

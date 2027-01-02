@@ -64,6 +64,7 @@ public class TimeClockService {
             Role.EMPLOYEE);
 
     private final TimeEntryRepository repository;
+    private final CameraEntryRepository cameraEntries;
     private final LatePenaltySettingsRepository penaltySettings;
     private final ScheduleEntryRepository shifts;
     private final EmployeeRepository employees;
@@ -76,7 +77,8 @@ public class TimeClockService {
     private final ZoneId zone;
     private final int graceMinutes;
 
-    public TimeClockService(TimeEntryRepository repository, LatePenaltySettingsRepository penaltySettings,
+    public TimeClockService(TimeEntryRepository repository, CameraEntryRepository cameraEntries,
+            LatePenaltySettingsRepository penaltySettings,
             ScheduleEntryRepository shifts,
             EmployeeRepository employees, StoreRepository stores, AccessPolicy accessPolicy,
             ScheduleService scheduleService, StoreService storeService, ScheduleNotifier notifier,
@@ -84,6 +86,7 @@ public class TimeClockService {
             @Value("${alliancetel.scheduling.zone:America/Los_Angeles}") String zone,
             @Value("${alliancetel.time-clock.grace-minutes:10}") int graceMinutes) {
         this.repository = repository;
+        this.cameraEntries = cameraEntries;
         this.penaltySettings = penaltySettings;
         this.shifts = shifts;
         this.employees = employees;
@@ -110,6 +113,9 @@ public class TimeClockService {
         LocalTime now = LocalTime.now(zone).truncatedTo(ChronoUnit.MINUTES);
         LatePenaltySettings rule = rule();
         Map<Long, TimeEntry> byEmployee = new HashMap<>();
+        // What the camera team saw that day (all areas: someone covering here may belong to another area).
+        Map<Long, CameraEntry> cameraOf = new HashMap<>();
+        cameraEntries.findForArea(null, date, date).forEach(c -> cameraOf.put(c.getEmployee().getId(), c));
         repository.findForArea(areaId, date, date).forEach(t -> byEmployee.put(t.getEmployee().getId(), t));
         // Everyone's day on the published schedules (work or off), to know who works where and what changed.
         Map<Long, ScheduleEntry> dayOf = new HashMap<>();
@@ -130,12 +136,14 @@ public class TimeClockService {
                 continue;
             }
             if (shift.getType() == DayType.WORK) {
-                rows.add(row(e, shift.getStore(), true, byEmployee.get(e.getId()), date, today, now, shift, rule));
+                rows.add(row(e, shift.getStore(), true, byEmployee.get(e.getId()), date, today, now, shift, rule,
+                        cameraOf.get(e.getId())));
                 placed.add(e.getId());
             } else if (shift.getDayNote() != null) {
                 // Taken off the day (sick, no show...): listed apart, with the reason.
                 TimeEntry t = byEmployee.get(e.getId());
-                out.add(row(e, t != null ? t.getStore() : null, false, t, date, today, now, shift, rule));
+                out.add(row(e, t != null ? t.getStore() : null, false, t, date, today, now, shift, rule,
+                        cameraOf.get(e.getId())));
                 placed.add(e.getId());
             }
         }
@@ -153,7 +161,7 @@ public class TimeClockService {
             if (!placed.contains(e.getId())) {
                 TimeEntry t = byEmployee.get(e.getId());
                 others.add(row(e, t != null ? t.getStore() : e.getHomeStore(), false, t, date, today, now,
-                        dayOf.get(e.getId()), rule));
+                        dayOf.get(e.getId()), rule, cameraOf.get(e.getId())));
             }
         }
         // Unscheduled people who were clocked in come first.
@@ -220,6 +228,16 @@ public class TimeClockService {
 
     private Row row(Employee e, Store store, boolean scheduled, TimeEntry t, LocalDate date, LocalDate today,
             LocalTime now, ScheduleEntry day, LatePenaltySettings rule) {
+        return row(e, store, scheduled, t, date, today, now, day, rule,
+                cameraEntries.findByEmployeeIdAndWorkDate(e.getId(), date).orElse(null));
+    }
+
+    /**
+     * @param t      their own clock-in in the stores' system (by NTID), if any
+     * @param camera what the camera team saw, if anything: kept apart, and where the late penalty comes from
+     */
+    private Row row(Employee e, Store store, boolean scheduled, TimeEntry t, LocalDate date, LocalDate today,
+            LocalTime now, ScheduleEntry day, LatePenaltySettings rule, CameraEntry camera) {
         Store where = t != null && t.getStore() != null ? t.getStore() : store;
         LocalTime opens = opensAt(where, date);
         int grace = rule.getGraceMinutes();
@@ -242,8 +260,11 @@ public class TimeClockService {
                 e.getArea() == null ? null : e.getArea().getId(),
                 e.getHomeStore() == null ? null : e.getHomeStore().getId(),
                 day == null ? null : day.getDayNote(), day != null && unsent(day),
-                t == null ? null : t.getPenalty(), t != null && t.isPenaltyWaived(),
-                t == null ? null : t.getPenaltyNote());
+                camera == null ? null : camera.getPenalty(), camera != null && camera.isPenaltyWaived(),
+                camera == null ? null : camera.getPenaltyNote(),
+                camera == null ? null : camera.getId(), camera == null ? null : camera.getClockIn(),
+                camera == null ? null : camera.getClockOut(),
+                camera == null || camera.getLateMinutes() == null ? 0 : camera.getLateMinutes());
     }
 
     // ---------- Late minutes and the penalty ----------
@@ -292,18 +313,32 @@ public class TimeClockService {
     }
 
     /**
-     * Works out how late the clock-in was and what it costs by the rule in force now, and keeps both on the entry.
-     * Only people on the published schedule that day are charged (someone who came in extra isn't late).
+     * Works out how late the person's own clock-in (by NTID) was and keeps it on the entry, to show. It is never
+     * charged: the late penalty comes from the camera time only (see {@link #settleCamera}).
      */
     private void settleLateness(TimeEntry t, boolean scheduled) {
         LatePenaltySettings rule = rule();
-        int late = minutesLate(opensAt(t.getStore(), t.getWorkDate()), t.getClockIn(), rule.getGraceMinutes());
-        t.setLateMinutes(late);
-        t.setPenalty(scheduled && !exempt(t.getEmployee(), rule) ? penaltyFor(late, rule) : null);
-        if (t.getPenalty() == null) {
-            t.setPenaltyWaived(false);
-            t.setPenaltyWaivedBy(null);
-            t.setPenaltyNote(null);
+        t.setLateMinutes(minutesLate(opensAt(t.getStore(), t.getWorkDate()), t.getClockIn(), rule.getGraceMinutes()));
+        t.setPenalty(null);
+        t.setPenaltyWaived(false);
+        t.setPenaltyWaivedBy(null);
+        t.setPenaltyNote(null);
+    }
+
+    /**
+     * Works out how late the camera showed someone coming in and what it costs by the rule in force now, and keeps
+     * both on the camera entry. Only people on the published schedule that day are charged (someone who came in
+     * extra isn't late).
+     */
+    private void settleCamera(CameraEntry c, boolean scheduled) {
+        LatePenaltySettings rule = rule();
+        int late = minutesLate(opensAt(c.getStore(), c.getWorkDate()), c.getClockIn(), rule.getGraceMinutes());
+        c.setLateMinutes(late);
+        c.setPenalty(scheduled && !exempt(c.getEmployee(), rule) ? penaltyFor(late, rule) : null);
+        if (c.getPenalty() == null) {
+            c.setPenaltyWaived(false);
+            c.setPenaltyWaivedBy(null);
+            c.setPenaltyNote(null);
         }
     }
 
@@ -335,14 +370,15 @@ public class TimeClockService {
     @Transactional
     public Row waivePenalty(Long entryId, TimeClockDtos.WaiveRequest request) {
         CurrentUser user = requireAdmin("Only admins excuse a late penalty.");
-        TimeEntry t = get(entryId);
-        if (t.getPenalty() == null) {
-            throw new BusinessRuleException("There is no late penalty on this clock-in.");
+        // The penalty is on the camera entry (the id is the camera entry's).
+        CameraEntry c = camera(entryId);
+        if (c.getPenalty() == null) {
+            throw new BusinessRuleException("There is no late penalty on this day.");
         }
-        t.setPenaltyWaived(request.waived());
-        t.setPenaltyWaivedBy(request.waived() ? user.fullName() : null);
-        t.setPenaltyNote(request.waived() ? InputRules.clean(request.note()) : null);
-        return toRow(t);
+        c.setPenaltyWaived(request.waived());
+        c.setPenaltyWaivedBy(request.waived() ? user.fullName() : null);
+        c.setPenaltyNote(request.waived() ? InputRules.clean(request.note()) : null);
+        return rowOf(c.getEmployee(), c.getWorkDate());
     }
 
     /**
@@ -362,7 +398,7 @@ public class TimeClockService {
         List<TimeClockDtos.LateDay> days = new ArrayList<>();
         int minutes = 0;
         BigDecimal total = BigDecimal.ZERO;
-        for (TimeEntry t : repository.findByEmployeeIdAndWorkDateBetweenOrderByWorkDateAsc(id, ym.atDay(1),
+        for (CameraEntry t : cameraEntries.findByEmployeeIdAndWorkDateBetweenOrderByWorkDateAsc(id, ym.atDay(1),
                 ym.atEndOfMonth())) {
             LocalTime opens = opensAt(t.getStore(), t.getWorkDate());
             int late = lateOf(t, opens, rule);
@@ -387,7 +423,7 @@ public class TimeClockService {
         YearMonth ym = monthOf(month);
         LatePenaltySettings rule = rule();
         Map<Long, TimeClockDtos.PenaltyTotal> byPerson = new LinkedHashMap<>();
-        for (TimeEntry t : repository.findForArea(areaId, ym.atDay(1), ym.atEndOfMonth())) {
+        for (CameraEntry t : cameraEntries.findForArea(areaId, ym.atDay(1), ym.atEndOfMonth())) {
             int late = lateOf(t, opensAt(t.getStore(), t.getWorkDate()), rule);
             if (late <= 0) {
                 continue;
@@ -462,7 +498,7 @@ public class TimeClockService {
             weekdays.add(new Tally((long) d.getValue(),
                     d.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH), null));
         }
-        for (TimeEntry t : repository.findForArea(areaId, ym.atDay(1), ym.atEndOfMonth())) {
+        for (CameraEntry t : cameraEntries.findForArea(areaId, ym.atDay(1), ym.atEndOfMonth())) {
             Employee e = t.getEmployee();
             Store store = t.getStore();
             int late = lateOf(t, opensAt(store, t.getWorkDate()), rule);
@@ -488,7 +524,8 @@ public class TimeClockService {
                 weekdays.stream().map(Tally::toGroup).toList(), groups(people.values()));
     }
 
-    private static int lateOf(TimeEntry t, LocalTime opens, LatePenaltySettings rule) {
+    /** Minutes late by the camera time (kept when it was entered; worked out from the time otherwise). */
+    private static int lateOf(CameraEntry t, LocalTime opens, LatePenaltySettings rule) {
         return t.getLateMinutes() != null ? t.getLateMinutes()
                 : minutesLate(opens, t.getClockIn(), rule.getGraceMinutes());
     }
@@ -675,8 +712,9 @@ public class TimeClockService {
                 worksAt.putIfAbsent(e.getId(), s.getStore());
             }
         }
-        Map<Long, TimeEntry> entries = new HashMap<>();
-        repository.findForArea(null, date, date).forEach(t -> entries.put(t.getEmployee().getId(), t));
+        // Who already has a camera time that day (their own clock-in by NTID is a separate record).
+        Map<Long, CameraEntry> entries = new HashMap<>();
+        cameraEntries.findForArea(null, date, date).forEach(t -> entries.put(t.getEmployee().getId(), t));
 
         List<Store> areaStores = stores.findByAreaIdOrderByNameAsc(areaId).stream().filter(Store::isActive).toList();
         List<List<String>> storeNames = new ArrayList<>();
@@ -711,7 +749,7 @@ public class TimeClockService {
                 .sorted(Comparator.comparing(Employee::getFullName, String.CASE_INSENSITIVE_ORDER))
                 .map(e -> {
                     Store at = worksAt.get(e.getId());
-                    TimeEntry t = entries.get(e.getId());
+                    CameraEntry t = entries.get(e.getId());
                     return new TimeClockDtos.CameraPerson(e.getId(), e.getFullName(), e.getEmployeeCode(),
                             at == null ? null : at.getName(), at != null, t == null ? null : t.getClockIn(),
                             t == null ? null : t.getClockedInBy());
@@ -739,7 +777,7 @@ public class TimeClockService {
             firstSeen.merge(entry.employeeId(), entry.time().truncatedTo(ChronoUnit.MINUTES),
                     (a, b) -> b.isBefore(a) ? b : a);
         }
-        String by = "Camera · " + user.fullName();
+        String by = "Camera sheet · " + user.fullName();
         if (by.length() > BY_LENGTH) {
             by = by.substring(0, BY_LENGTH);
         }
@@ -752,24 +790,91 @@ public class TimeClockService {
                 throw new BusinessRuleException(e.getFullName() + " isn't store staff who works shifts, so they "
                         + "aren't clocked in.");
             }
-            if (repository.findByEmployeeIdAndWorkDate(e.getId(), date).isPresent()) {
+            if (cameraEntries.findByEmployeeIdAndWorkDate(e.getId(), date).isPresent()) {
                 alreadyIn++;
                 continue;
             }
             Store scheduled = scheduledStore(e, date);
-            TimeEntry t = new TimeEntry();
-            t.setEmployee(e);
-            t.setWorkDate(date);
-            t.setStore(scheduled != null ? scheduled : e.getHomeStore());
-            t.setClockIn(seen.getValue());
-            t.setClockedInBy(by);
-            settleLateness(t, scheduled != null);
-            repository.save(t);
+            CameraEntry c = new CameraEntry();
+            c.setEmployee(e);
+            c.setWorkDate(date);
+            c.setStore(scheduled != null ? scheduled : e.getHomeStore());
+            c.setClockIn(seen.getValue());
+            c.setClockedInBy(by);
+            settleCamera(c, scheduled != null);
+            cameraEntries.save(c);
             saved++;
         }
         log.info("{} clocked in {} from the camera sheet for {} ({} already in)", user.email(), saved, date,
                 alreadyIn);
         return new TimeClockDtos.CameraResult(date, saved, alreadyIn);
+    }
+
+    /**
+     * The camera time of someone's day, entered by back office from the store's cameras: when they came in, and
+     * (optional) when they left. Kept apart from their own clock-in by NTID, which it never touches; entering it
+     * again corrects it. The late penalty is worked out from this time. Unlike a clock-in it may be ahead of the
+     * company's clock: stores in another time zone are entered in their own time.
+     */
+    @Transactional
+    public Row cameraClock(TimeClockDtos.CameraClockRequest request) {
+        CurrentUser user = requireEditor();
+        LocalDate date = request.date();
+        if (date.isAfter(LocalDate.now(zone))) {
+            throw new BusinessRuleException("You can't enter camera times for a day that hasn't come yet.");
+        }
+        Employee e = employees.findById(request.employeeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", request.employeeId()));
+        if (!e.isStoreStaff()) {
+            throw new BusinessRuleException(e.getFullName() + " isn't store staff who works shifts, so they aren't "
+                    + "clocked in.");
+        }
+        LocalTime in = request.clockIn().truncatedTo(ChronoUnit.MINUTES);
+        LocalTime out = request.clockOut() == null ? null : request.clockOut().truncatedTo(ChronoUnit.MINUTES);
+        if (out != null && !out.isAfter(in)) {
+            throw new BusinessRuleException("Clock-out has to be after clock-in.");
+        }
+        Store scheduled = scheduledStore(e, date);
+        CameraEntry c = cameraEntries.findByEmployeeIdAndWorkDate(e.getId(), date).orElseGet(() -> {
+            CameraEntry created = new CameraEntry();
+            created.setEmployee(e);
+            created.setWorkDate(date);
+            return created;
+        });
+        c.setStore(scheduled != null ? scheduled : c.getStore() != null ? c.getStore() : e.getHomeStore());
+        c.setClockIn(in);
+        c.setClockOut(out);
+        c.setClockedInBy(user.fullName());
+        settleCamera(c, scheduled != null);
+        cameraEntries.save(c);
+        log.info("{} entered the camera time of {} on {}: in {}, out {}", user.email(), e.getEmployeeCode(), date,
+                in, out);
+        return rowOf(e, date);
+    }
+
+    /** Removes a camera time entered by mistake (with its penalty). Their own clock-in by NTID stays. */
+    @Transactional
+    public void cameraRemove(Long cameraEntryId) {
+        CurrentUser user = requireEditor();
+        CameraEntry c = camera(cameraEntryId);
+        log.info("{} removed the camera time of {} on {}", user.email(), c.getEmployee().getEmployeeCode(),
+                c.getWorkDate());
+        cameraEntries.delete(c);
+    }
+
+    private CameraEntry camera(Long id) {
+        CameraEntry c = cameraEntries.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Camera entry", id));
+        accessPolicy.restrictToArea(c.getEmployee().getArea() == null ? null : c.getEmployee().getArea().getId());
+        return c;
+    }
+
+    /** Someone's line on a day as it stands now: their clock-in by NTID (if any) with the camera time beside it. */
+    private Row rowOf(Employee e, LocalDate date) {
+        TimeEntry t = repository.findByEmployeeIdAndWorkDate(e.getId(), date).orElse(null);
+        Store scheduled = scheduledStore(e, date);
+        Store store = t != null && t.getStore() != null ? t.getStore() : scheduled != null ? scheduled : e.getHomeStore();
+        return row(e, store, scheduled != null, t, date, LocalDate.now(zone), LocalTime.now(zone));
     }
 
     /** Clocks someone out (optional). Time defaults to now. */

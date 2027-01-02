@@ -35,7 +35,13 @@ public final class TimeClockDtos {
      * @param homeStoreId their home store (where "Back on schedule" puts them by default)
      * @param dayNote     why their day was changed today ("Sick", "Covering for Ana Lopez"); null otherwise
      * @param changed     their day was changed and the team hasn't been sent the change yet
-     * @param penalty     what being late cost (kept from clock-in); null when nothing was charged
+     * @param penalty     what being late cost, by the camera time (never by the clock-in); null when nothing was
+     *                    charged
+     * @param cameraEntryId the camera team's record of the day (its id is what a penalty is excused by); null when
+     *                    the camera team entered nothing
+     * @param cameraIn    when the camera showed them coming in; kept apart from {@code clockIn}, their own clock-in
+     * @param cameraOut   when the camera showed them leaving
+     * @param cameraLate  minutes late by the camera time
      * @param penaltyWaived an admin excused the penalty (it isn't counted)
      * @param penaltyNote why it was excused
      */
@@ -43,7 +49,8 @@ public final class TimeClockDtos {
             String storeName, String storeColor, boolean scheduled, LocalTime opensAt, Long entryId, LocalTime clockIn,
             LocalTime clockOut, String clockedInBy, String clockedOutBy, String note, int minutesLate,
             boolean missing, Double hoursWorked, String role, boolean trainee, Long areaId, Long homeStoreId,
-            String dayNote, boolean changed, BigDecimal penalty, boolean penaltyWaived, String penaltyNote) {
+            String dayNote, boolean changed, BigDecimal penalty, boolean penaltyWaived, String penaltyNote,
+            Long cameraEntryId, LocalTime cameraIn, LocalTime cameraOut, int cameraLate) {
     }
 
     /**
@@ -221,6 +228,11 @@ public final class TimeClockDtos {
      */
     public record CameraPreview(LocalDate date, Long areaId, String areaName, int storeRows, List<CameraLine> lines,
             List<CameraPerson> people) {
+    }
+
+    /** The camera time of someone's day: when they came in and (optional) when they left. */
+    public record CameraClockRequest(@NotNull Long employeeId, @NotNull LocalDate date, @NotNull LocalTime clockIn,
+            LocalTime clockOut) {
     }
 
     /** One confirmed line: this person was seen at this time. */

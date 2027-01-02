@@ -125,16 +125,22 @@ class TimeClockTest {
         assertEquals(14, TimeClockService.minutesLate(LocalTime.of(10, 0), LocalTime.of(10, 14), 5));
         assertEquals(0, TimeClockService.minutesLate(null, LocalTime.of(10, 14), 5));
 
-        // Ana is clocked in 30 minutes after her store opens. (The rest is skipped when the store hasn't been open
-        // that long yet today: a clock-in can't be in the future.)
+        // The penalty comes from the camera time, never from her own clock-in (by NTID): the two are kept apart.
         LocalTime opens = anaRow().opensAt();
-        org.junit.jupiter.api.Assumptions.assumeTrue(opens != null && opens.isBefore(LocalTime.of(23, 0))
-                && LocalTime.now(ZoneId.of("America/Los_Angeles")).isAfter(opens.plusMinutes(31)));
+        org.junit.jupiter.api.Assumptions.assumeTrue(opens != null && opens.isBefore(LocalTime.of(23, 0)));
         TestUsers.signInAs(backOffice, Role.BACK_OFFICE, null);
-        var in = timeClock.clockIn(new TimeClockDtos.ClockInRequest(ana, today, opens.plusMinutes(30), null, null));
-        assertEquals(30, in.minutesLate());
+        var own = timeClock.clockIn(new TimeClockDtos.ClockInRequest(ana, today, LocalTime.MIDNIGHT, null, null));
+        assertEquals(null, own.penalty(), "her own clock-in is never charged");
+        assertEquals(null, own.cameraIn());
+
+        // The camera shows her coming in 30 minutes after her store opens.
+        var in = timeClock.cameraClock(new TimeClockDtos.CameraClockRequest(ana, today, opens.plusMinutes(30), null));
+        assertEquals(opens.plusMinutes(30), in.cameraIn());
+        assertEquals(30, in.cameraLate());
         assertEquals(0, new java.math.BigDecimal("15.00").compareTo(in.penalty()));
-        assertThrows(AccessDeniedException.class, () -> timeClock.waivePenalty(in.entryId(),
+        assertEquals(LocalTime.MIDNIGHT, in.clockIn(), "her own clock-in stays as it was");
+        assertEquals(in.cameraIn(), anaRow().cameraIn(), "and the day's sheet shows both");
+        assertThrows(AccessDeniedException.class, () -> timeClock.waivePenalty(in.cameraEntryId(),
                 new TimeClockDtos.WaiveRequest(true, "Bus broke down")), "only admins excuse");
         assertThrows(AccessDeniedException.class, () -> timeClock.savePenaltyRule(
                 new TimeClockDtos.PenaltyRuleRequest(false, java.math.BigDecimal.ONE, 0, null, false, false)));
@@ -149,10 +155,10 @@ class TimeClockTest {
 
         // An admin excuses it: still on record, no longer counted. A later rule change doesn't touch what was charged.
         TestUsers.signInAsAdmin();
-        assertTrue(timeClock.waivePenalty(in.entryId(), new TimeClockDtos.WaiveRequest(true, "Bus broke down")).penaltyWaived());
+        assertTrue(timeClock.waivePenalty(in.cameraEntryId(), new TimeClockDtos.WaiveRequest(true, "Bus broke down")).penaltyWaived());
         assertEquals(0, timeClock.lateness(ana, null).total().signum());
         assertEquals(1, timeClock.penalties(area, null).size());
-        // The month's statistics count every clock-in: one, late, on the right weekday and at her store.
+        // The month's statistics count every camera time: one, late, on the right weekday and at her store.
         var stats = timeClock.stats(area, null);
         assertEquals(1, stats.clockIns());
         assertEquals(1, stats.late());
@@ -161,11 +167,15 @@ class TimeClockTest {
         assertEquals(1, stats.weekdays().get(today.getDayOfWeek().getValue() - 1).late());
         assertEquals("Clock Store", stats.stores().get(0).name());
         assertEquals("Ana Clock", stats.people().get(0).name());
-        timeClock.waivePenalty(in.entryId(), new TimeClockDtos.WaiveRequest(false, null));
+        timeClock.waivePenalty(in.cameraEntryId(), new TimeClockDtos.WaiveRequest(false, null));
         timeClock.savePenaltyRule(new TimeClockDtos.PenaltyRuleRequest(true, new java.math.BigDecimal("2.00"), 5, null, false, false));
         assertEquals(0, new java.math.BigDecimal("15.00").compareTo(timeClock.lateness(ana, null).total()));
-        // Correcting the time charges it again by the rule in force now; on time costs nothing.
-        assertEquals(null, timeClock.correct(in.entryId(), new TimeClockDtos.CorrectRequest(opens, null, null)).penalty());
+        // Entering the camera time again charges it by the rule in force now; on time costs nothing.
+        assertEquals(null, timeClock.cameraClock(new TimeClockDtos.CameraClockRequest(ana, today, opens, null)).penalty());
+        // Taking the camera time away leaves her own clock-in alone.
+        timeClock.cameraRemove(in.cameraEntryId());
+        assertEquals(null, anaRow().cameraIn());
+        assertEquals(LocalTime.MIDNIGHT, anaRow().clockIn());
     }
 
     @Test
